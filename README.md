@@ -31,7 +31,6 @@ The system includes:
 - Bhargavi Venkatesh 
 - Darian Oh Kai Jie
 - Phyu Sin Myat
-- Member 4
 
 ---
 
