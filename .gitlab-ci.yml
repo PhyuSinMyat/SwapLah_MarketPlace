@@ -1,13 +1,20 @@
-image: python:3.11   # Run jobs in a Python environment
+image: python:3.11   # Run jobs in Python environment
 
 stages:
+  - setup
   - lint
   - test
   - security
 
+# Install dependencies once before all jobs
 before_script:
-  - pip install --upgrade pip
-  - pip install -r requirements.txt   # Install all dependencies
+  - python -m pip install --upgrade pip
+  - pip install -r requirements.txt
+
+setup:
+  stage: setup
+  script:
+    - echo "Environment setup complete"
 
 lint:
   stage: lint
@@ -34,3 +41,4 @@ sast:
   script:
     - bandit -r app/
     - safety check
+
