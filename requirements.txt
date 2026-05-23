@@ -1,8 +1,8 @@
-Flask==2.2.5
-Flask-SQLAlchemy==3.0.5
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
 Flask-Login==0.6.2
-Werkzeug==2.2.3
-pytest==7.4.0
+Werkzeug==3.0.3
+pytest==8.3.2
 pytest-cov==4.1.0
 selenium==4.10.0
 bandit==1.7.5
