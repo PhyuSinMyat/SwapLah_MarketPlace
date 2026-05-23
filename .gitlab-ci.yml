@@ -1,4 +1,9 @@
-image: python:3.11   # Run jobs in Python environment
+api_tests:
+  image: python:3.10
+  script:
+    - pip install -r requirements.txt
+    - pytest tests/api
+  # Run jobs in Python environment
 
 stages:
   - setup
