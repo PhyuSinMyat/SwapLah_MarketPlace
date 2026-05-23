@@ -35,4 +35,69 @@ class Listing(db.Model):
     deleted = db.Column(db.Boolean, default=False)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'))
 
+Date : 2026-05-23
+Name : Bhargavi Venkatesh (253024C)
+Tool : ChatGPT
+Prompt : "Detailed Commit messages Week 8 A Grade"
+Output : 
+Here’s the best sequence for the files you listed.
+
+Create Flask application structure and initialize database models
+
+For:
+
+__init__.py
+models.py
+Implement authentication routes with session security validation
+
+For:
+
+routes/auth.py
+utils/security.py
+Add listing management API routes with filtering and soft delete support
+
+For:
+
+routes/listings.py
+utils/validators.py
+Implement offer submission and transaction handling routes
+
+For:
+
+routes/offers.py
+Add review and rating system with validation and duplicate review checks
+
+For:
+
+routes/reviews.py
+Implement protected admin moderation routes and user suspension controls
+
+For:
+
+routes/admin.py
+Add unit tests for models and listings API endpoints
+
+For:
+
+tests/unit/test_models.py
+tests/unit/test_listings_api.py
+Configure GitLab CI pipeline with linting and automated test execution
+
+For:
+
+.gitlab-ci.yml
+Add project documentation, dependency configuration, and repository setup
+
+For:
+
+README.md
+requirements.txt
+.gitignore
+Document AI-assisted development workflow and prompt refinement history
+
+For:
+
+AI Log
+.gitkeep
+
 Changes made: Added password hashing with Werkzeug, added soft delete flag.
