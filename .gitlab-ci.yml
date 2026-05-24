@@ -1,10 +1,3 @@
-api_tests:
-  image: python:3.10
-  script:
-    - pip install -r requirements.txt
-    - pytest tests/api
-  # Run jobs in Python environment
-
 stages:
   - setup
   - lint
@@ -23,28 +16,31 @@ setup:
 lint:
   stage: lint
   script:
-    - pylint app/ --fail-under=7.0 || true   # pipeline continues even if score < 7.0
+    - pylint app/ --fail-under=7.0
 
 unit_tests:
   stage: test
   script:
-    # Run unit tests, but don't fail pipeline if tests are missing
-    - pytest tests/unit --cov=app --cov-report=xml || echo "No unit tests found"
+    - pytest tests/unit --cov=app --cov-report=xml --cov-fail-under=60
 
 api_tests:
   stage: test
   script:
-    # Run API tests, but allow pipeline to continue if they fail
-    - pytest tests/api || echo "No API tests found"
+    - pytest tests/api
 
 ui_tests:
   stage: test
   script:
-    # Run UI tests, but allow pipeline to continue if they fail
-    - pytest tests/ui || echo "No UI tests found"
+    - pytest tests/ui
 
 sast:
   stage: security
   script:
-    - bandit -r app/ || true
-    - safety check || true
+    - bandit -r app/ --severity-level medium
+    - safety check
+
+secret_detection:
+  stage: security
+  script:
+    - pip install detect-secrets
+    - detect-secrets scan --baseline .secrets.baseline
