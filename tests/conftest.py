@@ -1,6 +1,11 @@
+
 """Pytest configuration and shared fixtures."""
 
+import os
+
 import pytest
+
+os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing-only")
 
 from app import create_app, db
 
