@@ -1,21 +1,29 @@
+"""SwapLah application factory."""
+
+import os
+
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
-import os
 
 db = SQLAlchemy()
 login_manager = LoginManager()
 
+
 def create_app():
+    """Create and configure the Flask application."""
     app = Flask(__name__)
-    app.config['SECRET_KEY'] = os.getenv("SECRET_KEY", "dev_secret")
+
+    secret = os.getenv("SECRET_KEY")
+    if not secret:
+        raise RuntimeError("SECRET_KEY environment variable is not set.")
+    app.config['SECRET_KEY'] = secret
     app.config['SQLALCHEMY_DATABASE_URI'] = "sqlite:///swaplah.db"
 
     db.init_app(app)
     login_manager.init_app(app)
 
-    # Register blueprints
-    from app.routes import auth, listings, offers, reviews, admin
+    from app.routes import auth, listings, offers, reviews, admin  # noqa: E402
     app.register_blueprint(auth.bp)
     app.register_blueprint(listings.bp)
     app.register_blueprint(offers.bp)
@@ -23,4 +31,3 @@ def create_app():
     app.register_blueprint(admin.bp)
 
     return app
-
