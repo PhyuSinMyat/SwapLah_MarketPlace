@@ -14,11 +14,6 @@ lint:
   script:
     - pylint app/ --fail-under=7.0
 
-unit_tests:
-  stage: test
-  script:
-    - pytest tests/unit --cov=app --cov-report=xml --cov-fail-under=60
-
 api_tests:
   stage: test
   script:
@@ -43,3 +38,10 @@ secret_detection:
   script:
     - pip install detect-secrets
     - detect-secrets scan --baseline .secrets.baseline
+
+unit_tests:
+  stage: test
+  variables:
+    SECRET_KEY: "test-secret-key-for-ci"
+  script:
+    - pytest tests/unit --cov=app --cov-report=xml --cov-fail-under=60
