@@ -1,47 +1,103 @@
-image: python:3.10
+image: python:3.11-slim
 
 stages:
   - lint
-  - test
-  - security
+  - unit_test
+  - api_test
+  - ui_test
+  - security_scan
+  - sbom
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  FLASK_APP: "app/run.py"
+  FLASK_ENV: "testing"
+  SECRET_KEY: $SECRET_KEY
+  DATABASE_URL: "sqlite:///swaplah_ci.db"
+
+cache:
+  paths:
+    - .cache/pip/
 
 before_script:
-  - python -m pip install --upgrade pip
-  - pip install -r requirements.txt
+  - pip install -r requirements.txt --quiet
 
+# ── LINT ──────────────────────────────────────────────────────────────────
 lint:
   stage: lint
   script:
-    - pylint app/ --fail-under=7.0
+    - pylint app/ --fail-under=7.0 --rcfile=setup.cfg
+  allow_failure: false
 
-api_tests:
-  stage: test
+# ── UNIT TESTS ────────────────────────────────────────────────────────────
+unit_test:
+  stage: unit_test
   script:
-    - pytest tests/api
+    - pytest tests/unit/ tests/api/ -v --cov=app --cov-report=term-missing
+      --cov-fail-under=60 --junitxml=unit-results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: unit-results.xml
+    paths:
+      - unit-results.xml
+  allow_failure: false
 
-ui_tests:
-  stage: test
-  before_script:
-    - apt-get update && apt-get install -y chromium-driver
-    - pip install -r requirements.txt
+# ── API TESTS ─────────────────────────────────────────────────────────────
+api_test:
+  stage: api_test
   script:
-    - pytest tests/ui
+    - pytest tests/api/ -v --junitxml=api-results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: api-results.xml
+    paths:
+      - api-results.xml
+  allow_failure: false
 
-sast:
-  stage: security
-  script:
-    - bandit -r app/ --severity-level medium
-    - safety check
-
-secret_detection:
-  stage: security
-  script:
-    - pip install detect-secrets
-    - detect-secrets scan --baseline .secrets.baseline
-
-unit_tests:
-  stage: test
+# ── SELENIUM UI TESTS ─────────────────────────────────────────────────────
+ui_test:
+  stage: ui_test
+  image: python:3.11-slim
+  services:
+    - name: selenium/standalone-chrome:latest
+      alias: selenium-chrome
   variables:
-    SECRET_KEY: "test-secret-key-for-ci"
+    SE_NODE_MAX_SESSIONS: "3"
   script:
-    - pytest tests/unit --cov=app --cov-report=xml --cov-fail-under=60
+    - apt-get update -qq && apt-get install -y -qq chromium-driver
+    - pip install -r requirements.txt --quiet
+    - python -m flask run --host=0.0.0.0 --port=5000 &
+    - sleep 5
+    - pytest tests/ui/ -v --junitxml=ui-results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: ui-results.xml
+    paths:
+      - ui-results.xml
+  allow_failure: false
+
+# ── SAST (GitLab built-in) ────────────────────────────────────────────────
+sast:
+  stage: security_scan
+  variables:
+    SAST_EXCLUDED_PATHS: "tests/,venv/"
+  allow_failure: false
+
+include:
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+
+# ── SBOM ─────────────────────────────────────────────────────────────────
+sbom:
+  stage: sbom
+  script:
+    - pip install cyclonedx-bom --quiet
+    - cyclonedx-py requirements requirements.txt -o sbom.xml
+  artifacts:
+    paths:
+      - sbom.xml
+  allow_failure: false
