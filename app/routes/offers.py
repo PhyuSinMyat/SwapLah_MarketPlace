@@ -7,12 +7,11 @@ from app.models import db, Listing, CATEGORIES, CONDITIONS
 from app.utils.security import login_required, get_current_user_id
 from app.utils.validators import validate_listing
 
-listings_bp = Blueprint("listings", __name__)
-
+offers_bp = Blueprint("offers", __name__)
 PAGE_SIZE = 10
 
 
-@listings_bp.route("/")
+@offers_bp.route("/")
 @login_required
 def index():
     """Browse all active listings with search/filter and pagination."""
@@ -48,7 +47,7 @@ def index():
     )
 
 
-@listings_bp.route("/listings/new", methods=["GET", "POST"])
+@offers_bp.route("/listings/new", methods=["GET", "POST"])
 @login_required
 def create_listing():
     """Create a new listing."""
@@ -78,7 +77,7 @@ def create_listing():
     return redirect(url_for("listings.view_listing", listing_id=listing.id))
 
 
-@listings_bp.route("/listings/<listing_id>")
+@offers_bp.route("/listings/<listing_id>")
 @login_required
 def view_listing(listing_id):
     """View a single listing detail page."""
@@ -86,7 +85,7 @@ def view_listing(listing_id):
     return render_template("listings/detail.html", listing=listing)
 
 
-@listings_bp.route("/listings/<listing_id>/edit", methods=["GET", "POST"])
+@offers_bp.route("/listings/<listing_id>/edit", methods=["GET", "POST"])
 @login_required
 def edit_listing(listing_id):
     """Edit a listing - owner only."""
@@ -118,7 +117,7 @@ def edit_listing(listing_id):
     return redirect(url_for("listings.view_listing", listing_id=listing_id))
 
 
-@listings_bp.route("/listings/<listing_id>/delete", methods=["POST"])
+@offers_bp.route("/listings/<listing_id>/delete", methods=["POST"])
 @login_required
 def delete_listing(listing_id):
     """Soft-delete a listing - owner only."""
@@ -136,13 +135,13 @@ def delete_listing(listing_id):
 
 # ── API ENDPOINTS ──────────────────────────────────────────────────────────
 
-@listings_bp.route("/api/health")
+@offers_bp.route("/api/health")
 def health_check():
     """Health check endpoint."""
     return jsonify({"status": "ok"}), 200
 
 
-@listings_bp.route("/api/listings", methods=["GET"])
+@offers_bp.route("/api/listings", methods=["GET"])
 def api_get_listings():
     """Return all active listings as JSON with optional filters."""
     category = request.args.get("category", "").strip()
@@ -163,7 +162,7 @@ def api_get_listings():
     return jsonify([lst.to_dict() for lst in listings]), 200
 
 
-@listings_bp.route("/api/listings/<listing_id>", methods=["GET"])
+@offers_bp.route("/api/listings/<listing_id>", methods=["GET"])
 def api_get_listing(listing_id):
     """Return a single listing by ID as JSON."""
     listing = Listing.query.filter_by(id=listing_id, is_deleted=False).first()
@@ -172,7 +171,7 @@ def api_get_listing(listing_id):
     return jsonify(listing.to_dict()), 200
 
 
-@listings_bp.route("/api/listings", methods=["POST"])
+@offers_bp.route("/api/listings", methods=["POST"])
 def api_create_listing():
     """Create a new listing via API."""
     if "user_id" not in session:
@@ -199,7 +198,7 @@ def api_create_listing():
     return jsonify(listing.to_dict()), 201
 
 
-@listings_bp.route("/api/listings/<listing_id>", methods=["PUT"])
+@offers_bp.route("/api/listings/<listing_id>", methods=["PUT"])
 def api_update_listing(listing_id):
     """Update a listing via API - owner only."""
     if "user_id" not in session:
@@ -228,7 +227,7 @@ def api_update_listing(listing_id):
     return jsonify(listing.to_dict()), 200
 
 
-@listings_bp.route("/api/listings/<listing_id>", methods=["DELETE"])
+@offers_bp.route("/api/listings/<listing_id>", methods=["DELETE"])
 def api_delete_listing(listing_id):
     """Soft-delete a listing via API - owner only."""
     if "user_id" not in session:
@@ -245,7 +244,7 @@ def api_delete_listing(listing_id):
     return jsonify({"message": "Listing deleted"}), 200
 
 
-@listings_bp.route("/listings/<listing_id>/report", methods=["GET", "POST"])
+@offers_bp.route("/listings/<listing_id>/report", methods=["GET", "POST"])
 @login_required
 def report_listing(listing_id):
     """Report a listing as inappropriate."""
