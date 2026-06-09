@@ -11,7 +11,7 @@ stages:
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  FLASK_APP: "app/run.py"
+  FLASK_APP: "app"
   FLASK_ENV: "testing"
   SECRET_KEY: $SECRET_KEY
   DATABASE_URL: "sqlite:///swaplah_ci.db"
@@ -73,7 +73,7 @@ ui_test:
     - pip install -r requirements.txt --quiet
     - python -m flask run --host=0.0.0.0 --port=5000 &
     - sleep 5
-    - pytest tests/ui/ -v --junitxml=ui-results.xml
+    - pytest tests/ui/ -v --no-cov --junitxml=ui-results.xml
   artifacts:
     when: always
     reports:
