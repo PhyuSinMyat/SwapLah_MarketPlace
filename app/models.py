@@ -6,7 +6,7 @@ from flask_sqlalchemy import SQLAlchemy
 db = SQLAlchemy()
 
 CATEGORIES = [
-    "Textbooks", "Lab Equipment", "Electronics",
+    "Books", "Textbooks", "Lab Equipment", "Electronics",
     "Stationery", "Clothing", "Others"
 ]
 CONDITIONS = ["New", "Like New", "Good", "Fair"]
@@ -47,6 +47,16 @@ class User(db.Model):
         "Listing", backref="seller", lazy=True,
         foreign_keys="Listing.seller_id"
     )
+
+    def set_password(self, password):
+        """Hash and store the password."""
+        from app.utils.security import hash_password
+        self.password_hash = hash_password(password)
+
+    def check_password(self, password):
+        """Verify a password against the stored hash."""
+        from app.utils.security import verify_password
+        return verify_password(self.password_hash, password)
 
     def to_dict(self):
         """Return user as dictionary (no password)."""
