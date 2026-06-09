@@ -27,9 +27,9 @@ def create_app():
 
     with app.app_context():
         from app.routes import auth, listings, offers, reviews, admin
-        app.register_blueprint(auth.bp)
-        app.register_blueprint(listings.bp)
-        app.register_blueprint(offers.bp)
+        app.register_blueprint(auth.auth_bp)
+        app.register_blueprint(listings.listings_bp)
+        app.register_blueprint(offers.offers_bp)
         app.register_blueprint(reviews.bp)
         app.register_blueprint(admin.bp)
 

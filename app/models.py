@@ -1,4 +1,4 @@
-"""Database models for SwapLah."""
+﻿"""Database models for SwapLah."""
 import uuid
 from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
@@ -48,6 +48,16 @@ class User(db.Model):
         foreign_keys="Listing.seller_id"
     )
 
+    def set_password(self, password):
+        """Hash and store the password."""
+        from app.utils.security import hash_password
+        self.password_hash = hash_password(password)
+
+    def check_password(self, password):
+        """Verify a password against the stored hash."""
+        from app.utils.security import verify_password
+        return verify_password(self.password_hash, password)
+
     def to_dict(self):
         """Return user as dictionary (no password)."""
         return {
@@ -81,7 +91,6 @@ class Listing(db.Model):
     updated_at = db.Column(db.DateTime, default=_now, onupdate=_now)
     is_deleted = db.Column(db.Boolean, default=False, nullable=False)
 
-    # explicit foreign_keys to resolve ambiguity with swap_listing_id
     offers = db.relationship(
         "Offer", backref="listing", lazy=True,
         foreign_keys="Offer.listing_id"
@@ -128,7 +137,7 @@ class Offer(db.Model):
     buyer_id = db.Column(
         db.String(36), db.ForeignKey("users.id"), nullable=False
     )
-    offer_type = db.Column(db.String(10), nullable=False)  # 'price' or 'swap'
+    offer_type = db.Column(db.String(10), nullable=False)
     proposed_price = db.Column(db.String(50), nullable=True)
     swap_listing_id = db.Column(
         db.String(36), db.ForeignKey("listings.id"), nullable=True

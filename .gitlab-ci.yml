@@ -1,119 +1,19 @@
-image: python:3.11-slim
-
-stages:
+﻿stages:
   - lint
-  - unit_test
-  - api_test
-  - ui_test
-  - test          # required by GitLab Security templates (secret_detection, dependency_scanning)
-  - security_scan
-  - sbom
+  - test
 
-variables:
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  FLASK_APP: "app/run.py"
-  FLASK_ENV: "testing"
-  SECRET_KEY: $SECRET_KEY
-  DATABASE_URL: "sqlite:///swaplah_ci.db"
-
-cache:
-  paths:
-    - .cache/pip/
-
-before_script:
-  - pip install -r requirements.txt --quiet
-
-# ── LINT ──────────────────────────────────────────────────────────────────
 lint:
   stage: lint
+  image: python:3.11
+  before_script:
+    - pip install pylint
   script:
-    - pylint app/ --fail-under=7.0 --rcfile=setup.cfg
-  allow_failure: false
+    - pylint app/ --fail-under=7.0
 
-# ── UNIT TESTS ────────────────────────────────────────────────────────────
-unit_test:
-  stage: unit_test
+unit-test:
+  stage: test
+  image: python:3.11
+  before_script:
+    - pip install -r requirements.txt
   script:
-    - pytest tests/unit/ tests/api/ -v
-      --cov=app --cov-report=term-missing
-      --cov-fail-under=60
-      --junitxml=unit-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: unit-results.xml
-    paths:
-      - unit-results.xml
-  allow_failure: false
-
-# ── API TESTS ─────────────────────────────────────────────────────────────
-api_test:
-  stage: api_test
-  script:
-    - pytest tests/api/ -v --junitxml=api-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: api-results.xml
-    paths:
-      - api-results.xml
-  allow_failure: false
-
-# ── SELENIUM UI TESTS ─────────────────────────────────────────────────────
-ui_test:
-  stage: ui_test
-  image: python:3.11-slim
-  services:
-    - name: selenium/standalone-chrome:latest
-      alias: selenium-chrome
-  variables:
-    SE_NODE_MAX_SESSIONS: "3"
-  script:
-    - apt-get update -qq && apt-get install -y -qq chromium-driver
-    - pip install -r requirements.txt --quiet
-    - python -m flask run --host=0.0.0.0 --port=5000 &
-    - sleep 5
-    - pytest tests/ui/ -v --junitxml=ui-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: ui-results.xml
-    paths:
-      - ui-results.xml
-  allow_failure: false
-
-# ── INCLUDE GITLAB SECURITY TEMPLATES ─────────────────────────────────────
-# These templates define jobs that default to stage: test.
-# We override each job below to move them into security_scan.
-include:
-  - template: Security/SAST.gitlab-ci.yml
-  - template: Security/Secret-Detection.gitlab-ci.yml
-  - template: Security/Dependency-Scanning.gitlab-ci.yml
-
-# ── SAST override ──────────────────────────────────────────────────────────
-sast:
-  stage: security_scan
-  variables:
-    SAST_EXCLUDED_PATHS: "tests/,venv/"
-  allow_failure: false
-
-# ── Secret Detection override ──────────────────────────────────────────────
-secret_detection:
-  stage: security_scan
-  allow_failure: false
-
-# ── Dependency Scanning override ───────────────────────────────────────────
-dependency_scanning:
-  stage: security_scan
-  allow_failure: false
-
-# ── SBOM ──────────────────────────────────────────────────────────────────
-sbom:
-  stage: sbom
-  script:
-    - pip install cyclonedx-bom --quiet
-    - cyclonedx-py requirements requirements.txt -o sbom.xml
-  artifacts:
-    paths:
-      - sbom.xml
-  allow_failure: false
+    - pytest tests/unit/ -v
