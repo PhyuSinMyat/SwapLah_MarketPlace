@@ -5,7 +5,7 @@ stages:
   - unit_test
   - api_test
   - ui_test
-  - test          # required by GitLab Security templates (secret_detection, dependency_scanning)
+  - test
   - security_scan
   - sbom
 
@@ -83,8 +83,6 @@ ui_test:
   allow_failure: false
 
 # ── INCLUDE GITLAB SECURITY TEMPLATES ─────────────────────────────────────
-# These templates define jobs that default to stage: test.
-# We override each job below to move them into security_scan.
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
@@ -93,6 +91,7 @@ include:
 # ── SAST override ──────────────────────────────────────────────────────────
 sast:
   stage: security_scan
+  before_script: []
   variables:
     SAST_EXCLUDED_PATHS: "tests/,venv/"
   allow_failure: false
@@ -100,11 +99,13 @@ sast:
 # ── Secret Detection override ──────────────────────────────────────────────
 secret_detection:
   stage: security_scan
+  before_script: []
   allow_failure: false
 
 # ── Dependency Scanning override ───────────────────────────────────────────
 dependency_scanning:
   stage: security_scan
+  before_script: []
   allow_failure: false
 
 # ── SBOM ──────────────────────────────────────────────────────────────────
