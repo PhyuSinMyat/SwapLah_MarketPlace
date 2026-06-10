@@ -1,48 +1,37 @@
 """SwapLah application factory."""
-
-import ast
 import os
+from datetime import timedelta
 
 from flask import Flask
-from flask_login import LoginManager
+
 from app.models import db
-
-if not hasattr(ast, "Str"):
-    class _CompatStr(ast.Constant):
-        def __init__(self, s=""):
-            super().__init__(value=s)
-            self.s = s
-
-    ast.Str = _CompatStr
-
-login_manager = LoginManager()
 
 
 def create_app(config=None):
     """Create and configure the Flask application."""
     app = Flask(__name__)
 
-    secret = os.getenv("SECRET_KEY")
-    if not secret:
-        raise RuntimeError("SECRET_KEY environment variable is not set.")
-    app.config['SECRET_KEY'] = secret
-    app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv(
+    app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
         "DATABASE_URL", "sqlite:///swaplah.db"
     )
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = (
+        os.environ.get("FLASK_ENV") == "production"
+    )
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=30)
+
     if config:
         app.config.update(config)
 
     db.init_app(app)
-    login_manager.init_app(app)
+
+    from app.routes.auth import auth_bp
+    app.register_blueprint(auth_bp)
 
     with app.app_context():
-        from app.routes import auth, listings, offers, reviews, admin
-        app.register_blueprint(auth.auth_bp)
-        app.register_blueprint(listings.listings_bp)
-        app.register_blueprint(offers.offers_bp)
-        app.register_blueprint(reviews.bp)
-        app.register_blueprint(admin.bp)
-
         db.create_all()
 
     return app
