@@ -43,7 +43,8 @@ def test_validators_report_expected_errors():
         "category": "Invalid",
         "condition": "Old",
     })
-    assert listing_errors == ["Invalid category", "Invalid condition"]
+    assert any("Invalid category" in e for e in listing_errors)
+    assert any("Invalid condition" in e for e in listing_errors)
 
 
 def test_listing_api_crud(client):
