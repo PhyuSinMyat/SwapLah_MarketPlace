@@ -2,17 +2,21 @@
 UI tests — Selenium / pytest-selenium
 Run: pytest tests/ui/ --driver Chrome
 
-Dev server must be running at http://localhost:5000
+Dev server must be running at http://localhost:5000 (overrideable via BASE_URL)
 Test account: email=alex@mymail.nyp.edu.sg, password=SecurePass1
 """
 
+import os
 import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-BASE_URL = "http://localhost:5000"
-WAIT     = 5
+WAIT = 5
+
+
+def get_base_url():
+    return os.getenv("BASE_URL", "http://localhost:5000")
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +29,7 @@ def clear_browser_session(driver):
 # ---------------------------------------------------------------------------
 
 def login(driver, email="alex@mymail.nyp.edu.sg", password="SecurePass1"):
-    driver.get(f"{BASE_URL}/login")
+    driver.get(f"{get_base_url()}/login")
     driver.find_element(By.ID, "email").send_keys(email)
     driver.find_element(By.ID, "password").send_keys(password)
     driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
@@ -50,7 +54,7 @@ class TestRegistrationUI:
 
     def _fill_form(self, driver, overrides=None):
         data = {**self.VALID_FORM, **(overrides or {})}
-        driver.get(f"{BASE_URL}/register")
+        driver.get(f"{get_base_url()}/register")
         for field_id, value in data.items():
             driver.find_element(By.ID, field_id).clear()
             driver.find_element(By.ID, field_id).send_keys(value)
@@ -93,7 +97,7 @@ class TestRegistrationUI:
     # AC8 — logged-in user navigating to /register is redirected
     def test_logged_in_user_redirected_from_register(self, driver):
         login(driver)
-        driver.get(f"{BASE_URL}/register")
+        driver.get(f"{get_base_url()}/register")
         WebDriverWait(driver, WAIT).until(
             lambda d: "/register" not in d.current_url
         )
@@ -109,7 +113,7 @@ class TestProfileUI:
     # AC1 — /profile loads and shows all required fields
     def test_profile_page_loads_with_required_fields(self, driver):
         login(driver)
-        driver.get(f"{BASE_URL}/profile")
+        driver.get(f"{get_base_url()}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='profile-container']"))
         )
@@ -123,7 +127,7 @@ class TestProfileUI:
     # AC3 — page source must not contain the string "password"
     def test_password_not_visible_in_page_source(self, driver):
         login(driver)
-        driver.get(f"{BASE_URL}/profile")
+        driver.get(f"{get_base_url()}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='profile-container']"))
         )
@@ -133,13 +137,13 @@ class TestProfileUI:
 
     # AC4 — unauthenticated access to /profile redirects to /login
     def test_unauthenticated_redirected_to_login(self, driver):
-        driver.get(f"{BASE_URL}/profile")
+        driver.get(f"{get_base_url()}/profile")
         WebDriverWait(driver, WAIT).until(EC.url_contains("/login"))
 
     # AC2 — display name shown matches what was registered
     def test_display_name_matches_registered_value(self, driver):
         login(driver)
-        driver.get(f"{BASE_URL}/profile")
+        driver.get(f"{get_base_url()}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='display-name']"))
         )

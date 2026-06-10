@@ -56,7 +56,9 @@ def live_server():
         "WTF_CSRF_ENABLED": False,
     }
     application = create_app(config)
-    server = make_server("127.0.0.1", 5000, application)
+    server = make_server("127.0.0.1", 0, application)
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    os.environ["BASE_URL"] = base_url
     thread = threading.Thread(target=server.serve_forever, daemon=True)
 
     with application.app_context():
