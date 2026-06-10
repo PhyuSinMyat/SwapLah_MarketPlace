@@ -1,37 +1,29 @@
-"""SwapLah application factory."""
-import os
-from datetime import timedelta
-
 from flask import Flask
+from flask_sqlalchemy import SQLAlchemy
 
-from app.models import db
+
+db = SQLAlchemy()
 
 
 def create_app(config=None):
-    """Create and configure the Flask application."""
-    app = Flask(__name__)
-
-    app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-        "DATABASE_URL", "sqlite:///swaplah.db"
+    app = Flask(__name__, instance_relative_config=False)
+    app.config.from_mapping(
+        SECRET_KEY="dev",
+        SQLALCHEMY_DATABASE_URI="sqlite:///swaplah.db",
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
     )
-    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SESSION_COOKIE_HTTPONLY"] = True
-    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = (
-        os.environ.get("FLASK_ENV") == "production"
-    )
-    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=30)
 
     if config:
         app.config.update(config)
 
     db.init_app(app)
 
-    from app.routes.auth import auth_bp
-    app.register_blueprint(auth_bp)
-
     with app.app_context():
-        db.create_all()
+        # Ensure models and routes are imported before DB initialization.
+        from app.models.user import User  # noqa: F401
+        from app.routes.auth_routes import auth_bp, profile_bp
+
+        app.register_blueprint(auth_bp)
+        app.register_blueprint(profile_bp)
 
     return app
