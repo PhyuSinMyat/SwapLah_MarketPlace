@@ -3,7 +3,6 @@ conftest.py — project-level pytest fixtures for US-01 and US-04.
 Merge with any existing conftest.py entries.
 """
 
-import os
 import socket
 import threading
 import time
@@ -58,7 +57,7 @@ def live_server():
     application = create_app(config)
     server = make_server("127.0.0.1", 0, application)
     base_url = f"http://127.0.0.1:{server.server_port}"
-    os.environ["BASE_URL"] = base_url
+    application.base_url = base_url
     thread = threading.Thread(target=server.serve_forever, daemon=True)
 
     with application.app_context():
@@ -96,11 +95,15 @@ def live_server():
     server.shutdown()
     server.server_close()
     thread.join(timeout=5)
-    os.environ.pop("BASE_URL", None)
     with application.app_context():
         db.session.remove()
         db.drop_all()
         db.engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def base_url(live_server):
+    return live_server.base_url
 
 
 @pytest.fixture(scope="session")

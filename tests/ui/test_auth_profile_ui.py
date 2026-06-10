@@ -2,21 +2,16 @@
 UI tests — Selenium / pytest-selenium
 Run: pytest tests/ui/ --driver Chrome
 
-Dev server base URL is taken from BASE_URL when available, otherwise http://localhost:5000.
+Live server base URL is provided by the session-scoped base_url fixture.
 Test account: email=alex@mymail.nyp.edu.sg, password=SecurePass1
 """
 
-import os
 import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 WAIT = 5
-
-
-def get_base_url():
-    return os.getenv("BASE_URL", "http://localhost:5000")
 
 
 @pytest.fixture(autouse=True)
@@ -28,8 +23,8 @@ def clear_browser_session(driver):
 # Helper
 # ---------------------------------------------------------------------------
 
-def login(driver, email="alex@mymail.nyp.edu.sg", password="SecurePass1"):
-    driver.get(f"{get_base_url()}/login")
+def login(driver, base_url, email="alex@mymail.nyp.edu.sg", password="SecurePass1"):
+    driver.get(f"{base_url}/login")
     driver.find_element(By.ID, "email").send_keys(email)
     driver.find_element(By.ID, "password").send_keys(password)
     driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
@@ -52,24 +47,24 @@ class TestRegistrationUI:
         "password":       "SecurePass1",
     }
 
-    def _fill_form(self, driver, overrides=None):
+    def _fill_form(self, driver, base_url, overrides=None):
         data = {**self.VALID_FORM, **(overrides or {})}
-        driver.get(f"{get_base_url()}/register")
+        driver.get(f"{base_url}/register")
         for field_id, value in data.items():
             driver.find_element(By.ID, field_id).clear()
             driver.find_element(By.ID, field_id).send_keys(value)
 
     # AC1 — valid submission redirects to /login with success message
-    def test_valid_registration_redirects_to_login(self, driver):
-        self._fill_form(driver)
+    def test_valid_registration_redirects_to_login(self, driver, base_url):
+        self._fill_form(driver, base_url)
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
         WebDriverWait(driver, WAIT).until(EC.url_contains("/login"))
         body = driver.find_element(By.TAG_NAME, "body").text
         assert "successfully" in body.lower() or "login" in body.lower()
 
     # AC4 — non-NYP email shows inline error
-    def test_non_nyp_email_shows_error(self, driver):
-        self._fill_form(driver, {"email": "alex@gmail.com"})
+    def test_non_nyp_email_shows_error(self, driver, base_url):
+        self._fill_form(driver, base_url, {"email": "alex@gmail.com"})
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
         error = WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='email-error']"))
@@ -77,8 +72,8 @@ class TestRegistrationUI:
         assert "nyp" in error.text.lower()
 
     # AC5 — blank student_id shows field-specific error
-    def test_blank_student_id_shows_error(self, driver):
-        self._fill_form(driver, {"student_id": ""})
+    def test_blank_student_id_shows_error(self, driver, base_url):
+        self._fill_form(driver, base_url, {"student_id": ""})
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
         error = WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='student-id-error']"))
@@ -86,8 +81,8 @@ class TestRegistrationUI:
         assert error.text.strip() != ""
 
     # AC6 — short password shows error
-    def test_short_password_shows_error(self, driver):
-        self._fill_form(driver, {"password": "abc"})
+    def test_short_password_shows_error(self, driver, base_url):
+        self._fill_form(driver, base_url, {"password": "abc"})
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
         error = WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='password-error']"))
@@ -95,9 +90,9 @@ class TestRegistrationUI:
         assert "8" in error.text
 
     # AC8 — logged-in user navigating to /register is redirected
-    def test_logged_in_user_redirected_from_register(self, driver):
-        login(driver)
-        driver.get(f"{get_base_url()}/register")
+    def test_logged_in_user_redirected_from_register(self, driver, base_url):
+        login(driver, base_url)
+        driver.get(f"{base_url}/register")
         WebDriverWait(driver, WAIT).until(
             lambda d: "/register" not in d.current_url
         )
@@ -111,9 +106,9 @@ class TestRegistrationUI:
 class TestProfileUI:
 
     # AC1 — /profile loads and shows all required fields
-    def test_profile_page_loads_with_required_fields(self, driver):
-        login(driver)
-        driver.get(f"{get_base_url()}/profile")
+    def test_profile_page_loads_with_required_fields(self, driver, base_url):
+        login(driver, base_url)
+        driver.get(f"{base_url}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='profile-container']"))
         )
@@ -125,9 +120,9 @@ class TestProfileUI:
             assert el.text.strip() != "", f"Field '{testid}' is empty on profile page"
 
     # AC3 — page source must not contain the string "password"
-    def test_password_not_visible_in_page_source(self, driver):
-        login(driver)
-        driver.get(f"{get_base_url()}/profile")
+    def test_password_not_visible_in_page_source(self, driver, base_url):
+        login(driver, base_url)
+        driver.get(f"{base_url}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='profile-container']"))
         )
@@ -136,14 +131,14 @@ class TestProfileUI:
         assert "password_hash" not in source
 
     # AC4 — unauthenticated access to /profile redirects to /login
-    def test_unauthenticated_redirected_to_login(self, driver):
-        driver.get(f"{get_base_url()}/profile")
+    def test_unauthenticated_redirected_to_login(self, driver, base_url):
+        driver.get(f"{base_url}/profile")
         WebDriverWait(driver, WAIT).until(EC.url_contains("/login"))
 
     # AC2 — display name shown matches what was registered
-    def test_display_name_matches_registered_value(self, driver):
-        login(driver)
-        driver.get(f"{get_base_url()}/profile")
+    def test_display_name_matches_registered_value(self, driver, base_url):
+        login(driver, base_url)
+        driver.get(f"{base_url}/profile")
         WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='display-name']"))
         )
