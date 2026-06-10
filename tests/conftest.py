@@ -6,6 +6,8 @@ Merge with any existing conftest.py entries.
 import pytest
 from selenium import webdriver
 from selenium.common.exceptions import WebDriverException
+from webdriver_manager.chrome import ChromeDriverManager
+from selenium.webdriver.chrome.service import Service as ChromeService
 from app import create_app, db
 from app.models.user import User
 
@@ -40,7 +42,8 @@ def driver():
         options.add_argument("--headless=new")
         options.add_argument("--disable-gpu")
         options.add_argument("--no-sandbox")
-        driver = webdriver.Chrome(options=options)
+        service = ChromeService(ChromeDriverManager().install())
+        driver = webdriver.Chrome(service=service, options=options)
     except Exception as exc:
         pytest.skip(f"Selenium WebDriver unavailable: {exc}")
 
