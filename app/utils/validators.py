@@ -1,11 +1,12 @@
-﻿"""Validation utilities for SwapLah."""
-from app.models import CATEGORIES, CONDITIONS
+﻿from app.models import CATEGORIES, CONDITIONS
 
 VALID_SORT_OPTIONS = ["price_asc", "price_desc", "date_desc", "date_asc"]
 
+
 def validate_email(email):
     """Check that email is an NYP email address."""
-    return email.endswith("@nyp.edu.sg")
+    return email.endswith("@nyp.edu.sg") or email.endswith("@student.nyp.edu.sg")
+
 
 def validate_registration(data):
     """Validate registration form data. Returns a list of error messages."""
@@ -23,6 +24,7 @@ def validate_registration(data):
         errors.append("Password must be at least 8 characters")
     return errors
 
+
 def validate_listing(data):
     """Validate listing form data. Returns a list of error messages."""
     errors = []
@@ -39,6 +41,7 @@ def validate_listing(data):
             f"Invalid condition. Valid conditions are: {', '.join(CONDITIONS)}"
         )
     return errors
+
 
 def validate_sort(sort_value):
     """Validate sort parameter. Returns error string or None."""
