@@ -2,7 +2,7 @@
 UI tests — Selenium / pytest-selenium
 Run: pytest tests/ui/ --driver Chrome
 
-Dev server must be running at http://localhost:5000 (overrideable via BASE_URL)
+Dev server base URL is taken from BASE_URL when available, otherwise http://localhost:5000.
 Test account: email=alex@mymail.nyp.edu.sg, password=SecurePass1
 """
 

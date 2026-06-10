@@ -83,19 +83,20 @@ def live_server():
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            with socket.create_connection(("127.0.0.1", 5000), timeout=1):
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=1):
                 break
         except OSError:
             time.sleep(0.1)
     else:
         server.shutdown()
-        raise RuntimeError("Live server failed to start on port 5000")
+        raise RuntimeError(f"Live server failed to start on port {server.server_port}")
 
     yield application
 
     server.shutdown()
     server.server_close()
     thread.join(timeout=5)
+    os.environ.pop("BASE_URL", None)
     with application.app_context():
         db.session.remove()
         db.drop_all()
