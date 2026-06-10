@@ -66,9 +66,10 @@ class TestRegistrationUI:
     def test_non_nyp_email_shows_error(self, driver, base_url):
         self._fill_form(driver, base_url, {"email": "alex@gmail.com"})
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
-        error = WebDriverWait(driver, WAIT).until(
+        WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='email-error']"))
         )
+        error = driver.find_element(By.CSS_SELECTOR, "[data-testid='email-error']")
         assert "nyp" in error.text.lower()
 
     # AC5 — blank student_id shows field-specific error
@@ -84,9 +85,10 @@ class TestRegistrationUI:
     def test_short_password_shows_error(self, driver, base_url):
         self._fill_form(driver, base_url, {"password": "abc"})
         driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
-        error = WebDriverWait(driver, WAIT).until(
+        WebDriverWait(driver, WAIT).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='password-error']"))
         )
+        error = driver.find_element(By.CSS_SELECTOR, "[data-testid='password-error']")
         assert "8" in error.text
 
     # AC8 — logged-in user navigating to /register is redirected
