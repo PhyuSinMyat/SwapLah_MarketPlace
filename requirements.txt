@@ -6,7 +6,7 @@ pytest==8.3.2
 pytest-cov==4.1.0
 selenium==4.10.0
 bcrypt==5.0.0
-webdriver-manager==4.2.0
+webdriver-manager
 bandit==1.7.5
 safety==2.3.5
 pylint==3.2.6

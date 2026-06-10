@@ -15,6 +15,11 @@ BASE_URL = "http://localhost:5000"
 WAIT     = 5
 
 
+@pytest.fixture(autouse=True)
+def clear_browser_session(driver):
+    driver.delete_all_cookies()
+
+
 # ---------------------------------------------------------------------------
 # Helper
 # ---------------------------------------------------------------------------
@@ -34,11 +39,11 @@ def login(driver, email="alex@mymail.nyp.edu.sg", password="SecurePass1"):
 class TestRegistrationUI:
 
     VALID_FORM = {
-        "student_id":     "S1234567A",
+        "student_id":     "S1234568B",
         "first_name":     "Alex",
         "last_name":      "Tan",
-        "display_name":   "AlexNYP",
-        "email":          "alex@mymail.nyp.edu.sg",
+        "display_name":   "AlexUI",
+        "email":          "alex-ui@mymail.nyp.edu.sg",
         "contact_number": "91234567",
         "password":       "SecurePass1",
     }
