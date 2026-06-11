@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
     from selenium.common.exceptions import WebDriverException
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
@@ -42,7 +43,21 @@ def _build_driver():
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--disable-gpu")
-    return webdriver.Chrome(options=options)
+
+    try:
+        return webdriver.Chrome(options=options)
+    except WebDriverException:
+        try:
+            from webdriver_manager.chrome import ChromeDriverManager
+
+            return webdriver.Chrome(
+                service=Service(ChromeDriverManager().install()),
+                options=options,
+            )
+        except Exception as exc:
+            raise WebDriverException(
+                "Chrome WebDriver unavailable and webdriver-manager failed to install it"
+            ) from exc
 
 
 def _api_login(base_url: str, email: str, password: str) -> str:

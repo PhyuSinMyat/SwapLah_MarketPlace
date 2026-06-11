@@ -10,6 +10,8 @@ from wsgiref.simple_server import make_server
 
 import pytest
 
+ROOT = Path(__file__).resolve().parent
+
 from app import create_app
 from app.auth.routes import _active_tokens
 from app.database import hash_password, init_db

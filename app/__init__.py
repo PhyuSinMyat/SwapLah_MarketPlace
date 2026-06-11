@@ -28,4 +28,5 @@ def create_app(config: dict | None = None) -> Flask:
         response.headers["Expires"] = "0"
         return response
 
+    flask_app.after_request(_no_store)
     return flask_app

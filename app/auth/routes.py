@@ -97,8 +97,13 @@ def login():
     data = request.get_json(silent=True) or {}
     email = (data.get("email") or data.get("username") or "").strip().lower()
     password = data.get("password", "")
+    log.debug("login attempt: email=%r payload_keys=%s", email, sorted(data.keys()))
 
     if not email or not password:
+        log.warning(
+            "login failed: missing email or password payload keys=%s",
+            sorted(data.keys()),
+        )
         return jsonify({"error": "Email and password are required."}), 400
 
     conn = get_db()
