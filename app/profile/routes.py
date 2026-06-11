@@ -5,7 +5,7 @@
   PUT /api/profile/<user_id>     — update display_name and/or contact_number
 """
 
-from flask import Blueprint, jsonify, redirect, request, url_for
+from flask import Blueprint, jsonify, make_response, redirect, render_template, request, url_for
 
 from app.auth.routes import get_current_user_id, require_auth
 from app.database import get_db
@@ -21,13 +21,21 @@ profile_bp = Blueprint("profile", __name__)
 
 @profile_bp.route("/login", methods=["GET"])
 def login_page():
-    """Login page stub — returns 200 so redirect assertions can verify destination."""
-    return jsonify({"page": "login"}), 200
+    """Render the login page."""
+    return render_template("login.html")
+
+
+@profile_bp.route("/dashboard", methods=["GET"])
+def dashboard_page():
+    """Render the authenticated dashboard."""
+    response = make_response(render_template("dashboard.html"))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @profile_bp.route("/profile", methods=["GET"])
 def profile_page():
-    """Return the current user's profile.
+    """Return the current user's profile page.
 
     Unauthenticated requests are redirected to /login (AC6 / TC-PRF-011).
     """
@@ -35,16 +43,9 @@ def profile_page():
     if user_id is None:
         return redirect(url_for("profile.login_page"))
 
-    conn = get_db()
-    row = conn.execute(
-        "SELECT id, student_id, email, display_name, contact_number "
-        "FROM users WHERE id = ?",
-        (user_id,),
-    ).fetchone()
-    if row is None:
-        return jsonify({"error": "User not found."}), 404
-
-    return jsonify({"user": dict(row)}), 200
+    response = make_response(render_template("profile.html"))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @profile_bp.route("/api/profile/<int:target_user_id>", methods=["PUT"])

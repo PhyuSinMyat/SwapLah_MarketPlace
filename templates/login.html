@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>SwapLah Login</title>
+  </head>
+  <body>
+    <h1>SwapLah Login</h1>
+    <form id="login-form" onsubmit="return false;">
+      <div>
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required />
+      </div>
+      <div>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required />
+      </div>
+      <button id="login-btn" type="button">Login</button>
+      <p id="login-error" style="color:red;"></p>
+    </form>
+
+    <script>
+      async function doLogin() {
+        const email = document.getElementById("email").value.trim();
+        const password = document.getElementById("password").value;
+        const errorEl = document.getElementById("login-error");
+        errorEl.textContent = "";
+
+        try {
+          const resp = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ email, password }),
+          });
+
+          if (!resp.ok) {
+            const data = await resp.json();
+            errorEl.textContent = data.error || "Login failed.";
+            return;
+          }
+
+          const data = await resp.json();
+          localStorage.setItem("swaplahToken", data.token);
+          window.location.href = "/dashboard";
+        } catch (err) {
+          errorEl.textContent = "Login failed. Please try again.";
+        }
+      }
+
+      document.getElementById("login-btn").addEventListener("click", doLogin);
+      document.getElementById("login-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        doLogin();
+      });
+    </script>
+  </body>
+</html>
