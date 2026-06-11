@@ -53,7 +53,7 @@ selenium:
   script:
     - apt-get update -qq && apt-get install -y chromium chromium-driver --quiet
     - pip install selenium --quiet
-    - pytest tests/ui/test_logout.py -v
+    - pytest tests/ui/test_logout.py -v --no-cov
   needs:
     - pytest
   # Selenium is best-effort in CI — failures are flagged but don't block merge

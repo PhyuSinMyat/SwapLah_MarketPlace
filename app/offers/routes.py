@@ -70,7 +70,7 @@ def _handle_price_offer(listing_id, buyer_id, price_offer, conn):
         "message": "Price offer submitted successfully",
         "offer_id": cursor.lastrowid,
         "offer_type": "price",
-        "price_offer": float(price_offer)
+        "proposed_price": float(price_offer)
     }), 201
 
 
