@@ -155,16 +155,16 @@ def submit_offer():
 
     offer_type = offer_type.lower()
 
-    listing, error_response = _validate_listing(listing_id, buyer_id, conn)
+    _, error_response = _validate_listing(listing_id, buyer_id, conn)
     if error_response:
         return error_response
 
     if offer_type == "price":
         price_offer = data.get("price_offer")
         return _handle_price_offer(listing_id, buyer_id, price_offer, conn)
-    else:
-        swap_listing_id = data.get("swap_listing_id")
-        return _handle_swap_offer(listing_id, buyer_id, swap_listing_id, conn)
+
+    swap_listing_id = data.get("swap_listing_id")
+    return _handle_swap_offer(listing_id, buyer_id, swap_listing_id, conn)
 
 
 # Additional routes will be added in subsequent steps
