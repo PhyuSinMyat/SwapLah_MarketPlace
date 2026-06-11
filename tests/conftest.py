@@ -1,183 +1,101 @@
-"""
-conftest.py — project-level pytest fixtures for US-01 and US-04.
-Merge with any existing conftest.py entries.
-"""
+"""Pytest fixtures for deterministic API and Selenium test runs."""
 
+import os
+import shutil
 import socket
+import sqlite3
 import threading
-import time
+from pathlib import Path
+from wsgiref.simple_server import make_server
 
 import pytest
-from selenium import webdriver
-from selenium.common.exceptions import WebDriverException
-from webdriver_manager.chrome import ChromeDriverManager
-from selenium.webdriver.chrome.service import Service as ChromeService
-from sqlalchemy.pool import StaticPool
-from werkzeug.serving import make_server
 
-from app import create_app, db
-from app.models.user import User
+ROOT = Path(__file__).resolve().parent
 
+from app import create_app
+from app.auth.routes import _active_tokens
+from app.database import hash_password, init_db
 
-# ---------------------------------------------------------------------------
-# App + DB
-# ---------------------------------------------------------------------------
-
-@pytest.fixture()
-def app():
-    application = create_app({
-        "TESTING": True,
-        "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
-        "SECRET_KEY": "test-secret-key",
-        "WTF_CSRF_ENABLED": False,
-    })
-    with application.app_context():
-        db.create_all()
-        yield application
-        db.drop_all()
+TEST_EMAIL = "alice@student.nyp.edu.sg"
+TEST_PASSWORD = "Password1!"
+TEST_STUDENT_ID = "S1000001A"
 
 
-@pytest.fixture()
-def client(app):
-    return app.test_client()
+def pytest_collection_modifyitems(config, items):
+    """Record whether this pytest run collected Selenium UI tests."""
+    config._swaplah_needs_live_server = any(  # pylint: disable=protected-access
+        "tests/ui" in str(item.fspath).replace("\\", "/") for item in items
+    )
 
 
-@pytest.fixture(scope="session")
-def live_server():
-    config = {
-        "TESTING": True,
-        "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
-        "SQLALCHEMY_ENGINE_OPTIONS": {
-            "connect_args": {"check_same_thread": False},
-            "poolclass": StaticPool,
-        },
-        "SECRET_KEY": "test-secret-key",
-        "WTF_CSRF_ENABLED": False,
-    }
-    application = create_app(config)
-    server = make_server("127.0.0.1", 0, application)
-    base_url = f"http://127.0.0.1:{server.server_port}"
-    application.base_url = base_url
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _seed_user(conn):
+    existing = conn.execute(
+        "SELECT id FROM users WHERE lower(email) = ?",
+        (TEST_EMAIL.lower(),),
+    ).fetchone()
+    if existing:
+        return
+
+    conn.execute(
+        "INSERT INTO users "
+        "(student_id, email, display_name, contact_number, password_hash) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (
+            TEST_STUDENT_ID,
+            TEST_EMAIL,
+            "Alice",
+            "91234567",
+            hash_password(TEST_PASSWORD),
+        ),
+    )
+    conn.commit()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def live_server(request):
+    """Start a real Flask server only for Selenium UI tests."""
+    needs_live_server = getattr(
+        request.config, "_swaplah_needs_live_server", False
+    )
+    if not needs_live_server:
+        yield
+        return
+
+    _active_tokens.clear()
+    port = _find_free_port()
+    tmp_root = ROOT / ".tmp"
+    tmp_root.mkdir(exist_ok=True)
+    tmp_dir = tmp_root / f"ui_{os.getpid()}_{port}"
+    tmp_dir.mkdir()
+    db_path = tmp_dir / "swaplah_ui_test.db"
+
+    os.environ["SWAPLAH_DATABASE"] = str(db_path)
+
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    init_db(conn)
+    _seed_user(conn)
+    conn.close()
+
+    app = create_app({"TESTING": True, "SECRET_KEY": "test-secret"})
+    server = make_server("127.0.0.1", port, app)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
-
-    with application.app_context():
-        db.create_all()
-        if not User.query.filter_by(email="alex@mymail.nyp.edu.sg").first():
-            u = User(
-                student_id     = "S1234567A",
-                first_name     = "Alex",
-                last_name      = "Tan",
-                display_name   = "AlexNYP",
-                email          = "alex@mymail.nyp.edu.sg",
-                contact_number = "91234567",
-                role           = "student",
-                status         = "active",
-            )
-            u.set_password("SecurePass1")
-            db.session.add(u)
-            db.session.commit()
-
     thread.start()
 
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", server.server_port), timeout=1):
-                break
-        except OSError:
-            time.sleep(0.1)
-    else:
-        server.shutdown()
-        raise RuntimeError(f"Live server failed to start on port {server.server_port}")
+    os.environ["SELENIUM_BASE_URL"] = f"http://127.0.0.1:{port}"
 
-    yield application
-
-    server.shutdown()
-    server.server_close()
-    thread.join(timeout=5)
-    with application.app_context():
-        db.session.remove()
-        db.drop_all()
-        db.engine.dispose()
-
-
-@pytest.fixture(scope="session")
-def base_url(live_server):
-    return live_server.base_url
-
-
-@pytest.fixture(scope="session")
-def driver(live_server):
     try:
-        options = webdriver.ChromeOptions()
-        options.add_argument("--headless=new")
-        options.add_argument("--disable-gpu")
-        options.add_argument("--no-sandbox")
-        service = ChromeService(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=options)
-    except Exception as exc:
-        pytest.skip(f"Selenium WebDriver unavailable: {exc}")
-
-    yield driver
-    driver.quit()
-
-
-# ---------------------------------------------------------------------------
-# Seed users
-# ---------------------------------------------------------------------------
-
-@pytest.fixture()
-def seed_user(app):
-    """Primary test user — used by auth_headers."""
-    u = User(
-        student_id     = "S1234567A",
-        first_name     = "Alex",
-        last_name      = "Tan",
-        display_name   = "AlexNYP",
-        email          = "alex@mymail.nyp.edu.sg",
-        contact_number = "91234567",
-        role           = "student",
-        status         = "active",
-    )
-    u.set_password("SecurePass1")
-    db.session.add(u)
-    db.session.commit()
-    return u
-
-
-@pytest.fixture()
-def other_user(app):
-    """Secondary user — used to test AC5 (cross-user access)."""
-    u = User(
-        student_id     = "S9999999Z",
-        first_name     = "Bob",
-        last_name      = "Lee",
-        display_name   = "BobNYP",
-        email          = "bob@mymail.nyp.edu.sg",
-        contact_number = "81234567",
-        role           = "student",
-        status         = "active",
-    )
-    u.set_password("AnotherPass1")
-    db.session.add(u)
-    db.session.commit()
-    return u
-
-
-# ---------------------------------------------------------------------------
-# Auth helpers
-# ---------------------------------------------------------------------------
-
-@pytest.fixture()
-def auth_headers(client, seed_user):
-    """Inject a valid session for seed_user."""
-    with client.session_transaction() as sess:
-        sess["user_id"] = seed_user.id
-    return {}
-
-
-@pytest.fixture()
-def other_auth_headers(client, other_user):
-    with client.session_transaction() as sess:
-        sess["user_id"] = other_user.id
-    return {}
+        yield
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        _active_tokens.clear()
+        os.environ.pop("SELENIUM_BASE_URL", None)
+        os.environ.pop("SWAPLAH_DATABASE", None)
+        shutil.rmtree(tmp_dir, ignore_errors=True)

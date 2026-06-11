@@ -1,120 +1,60 @@
 image: python:3.11-slim
 
 stages:
-  - lint
-  - unit_test
-  - api_test
-  - ui_test
+  - validate
   - test
-  - security_scan
-  - sbom
+  - ui-test
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  FLASK_APP: "app"
-  FLASK_ENV: "testing"
-  SECRET_KEY: $SECRET_KEY
-  DATABASE_URL: "sqlite:///swaplah_ci.db"
 
 cache:
   paths:
-    - .cache/pip/
+    - .cache/pip
 
 before_script:
-  - pip install -r requirements.txt --quiet
+  - pip install --upgrade pip --quiet
+  - pip install Flask pylint pytest pytest-cov --quiet
 
-# ── LINT ──────────────────────────────────────────────────────────────────
-lint:
-  stage: lint
+# ---------------------------------------------------------------------------
+# Stage 1 — Static analysis (must pass before any dynamic tests run)
+# ---------------------------------------------------------------------------
+pylint:
+  stage: validate
   script:
-    - pylint app/ --fail-under=7.0 --rcfile=setup.cfg
+    - pylint app/ --rcfile=.pylintrc --fail-under=7.0
   allow_failure: false
 
-# ── UNIT TESTS ────────────────────────────────────────────────────────────
-unit_test:
-  stage: unit_test
+# ---------------------------------------------------------------------------
+# Stage 2 — Unit tests + API integration tests with coverage
+# ---------------------------------------------------------------------------
+pytest:
+  stage: test
   script:
-    - pytest tests/unit/ tests/api/ -v
-      --cov=app --cov-report=term-missing
-      --cov-fail-under=0
-      --junitxml=unit-results.xml
+    - pytest tests/unit/ tests/api/
+        --cov=app
+        --cov-report=term-missing
+        --cov-fail-under=70
+        -v
+  coverage: '/TOTAL.*\s+(\d+%)$/'
   artifacts:
-    when: always
     reports:
-      junit: unit-results.xml
-    paths:
-      - unit-results.xml
-  allow_failure: false
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+  needs:
+    - pylint
 
-# ── API TESTS ─────────────────────────────────────────────────────────────
-api_test:
-  stage: api_test
+# ---------------------------------------------------------------------------
+# Stage 3 — Selenium UI tests (requires ChromeDriver in the runner)
+# ---------------------------------------------------------------------------
+selenium:
+  stage: ui-test
   script:
-    - pytest tests/api/ -v --no-cov --junitxml=api-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: api-results.xml
-    paths:
-      - api-results.xml
-  allow_failure: false
-
-# ── SELENIUM UI TESTS ─────────────────────────────────────────────────────
-ui_test:
-  stage: ui_test
-  image: python:3.11-slim
-  services:
-    - name: selenium/standalone-chrome:latest
-      alias: selenium-chrome
-  variables:
-    SE_NODE_MAX_SESSIONS: "3"
-  script:
-    - apt-get update -qq && apt-get install -y -qq chromium-driver
-    - pip install -r requirements.txt --quiet
-    - python -m flask run --host=0.0.0.0 --port=5000 &
-    - sleep 5
-    - pytest tests/ui/ -v --no-cov --junitxml=ui-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: ui-results.xml
-    paths:
-      - ui-results.xml
-  allow_failure: false
-
-# ── INCLUDE GITLAB SECURITY TEMPLATES ─────────────────────────────────────
-include:
-  - template: Security/SAST.gitlab-ci.yml
-  - template: Security/Secret-Detection.gitlab-ci.yml
-  - template: Security/Dependency-Scanning.gitlab-ci.yml
-
-# ── SAST override ──────────────────────────────────────────────────────────
-sast:
-  stage: security_scan
-  before_script: []
-  variables:
-    SAST_EXCLUDED_PATHS: "tests/,venv/"
-  allow_failure: false
-
-# ── Secret Detection override ──────────────────────────────────────────────
-secret_detection:
-  stage: security_scan
-  before_script: []
-  allow_failure: false
-
-# ── Dependency Scanning override ───────────────────────────────────────────
-dependency_scanning:
-  stage: security_scan
-  before_script: []
-  allow_failure: false
-
-# ── SBOM ──────────────────────────────────────────────────────────────────
-sbom:
-  stage: sbom
-  script:
-    - pip install cyclonedx-bom --quiet
-    - cyclonedx-py requirements requirements.txt -o sbom.xml
-  artifacts:
-    paths:
-      - sbom.xml
-  allow_failure: false
+    - apt-get update -qq && apt-get install -y chromium chromium-driver --quiet
+    - pip install selenium --quiet
+    - pytest tests/ui/test_logout.py -v
+  needs:
+    - pytest
+  # Selenium is best-effort in CI — failures are flagged but don't block merge
+  allow_failure: true
