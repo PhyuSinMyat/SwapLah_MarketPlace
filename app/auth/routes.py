@@ -7,12 +7,15 @@
 """
 
 import hashlib
+import logging
 import os
 import time
 
-from flask import Blueprint, jsonify, redirect, request, url_for
+from flask import Blueprint, jsonify, redirect, request, session, url_for
+from werkzeug.security import check_password_hash
 
 auth_bp = Blueprint("auth", __name__)
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # In-process token store: token -> {"user_id": int, "expires_at": float}
@@ -28,21 +31,41 @@ def _generate_token() -> str:
 
 
 def get_current_user_id():
-    """Extract and validate the Bearer token from the current request.
+    """Return the authenticated user id from the browser session or Bearer token.
 
-    Returns the user_id (int) if valid and not expired, else None.
+    Browser UI requests use Flask's signed session cookie. API clients and
+    tests may use ``Authorization: Bearer <token>``.
     """
     auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return None
-    token = auth_header[len("Bearer "):]
-    record = _active_tokens.get(token)
-    if record is None:
-        return None
-    if time.time() > record["expires_at"]:
-        del _active_tokens[token]
-        return None
-    return record["user_id"]
+    if auth_header.startswith("Bearer "):
+        token = auth_header[len("Bearer "):]
+        record = _active_tokens.get(token)
+        if record is None:
+            return None
+        if time.time() > record["expires_at"]:
+            del _active_tokens[token]
+            return None
+        return record["user_id"]
+
+    return session.get("user_id")
+
+
+def _password_matches(stored_hash: str, password: str) -> bool:
+    """Return True for supported password hash formats.
+
+    Existing tests and seed data use the project's legacy SHA-256 helper, while
+    some Flask fixtures commonly use Werkzeug hashes. Supporting both keeps
+    login deterministic across API and Selenium test setup.
+    """
+    from app.database import hash_password
+
+    if stored_hash == hash_password(password):
+        return True
+
+    try:
+        return check_password_hash(stored_hash, password)
+    except ValueError:
+        return False
 
 
 def require_auth(f):
@@ -69,10 +92,10 @@ def login():
 
     Body: { "email": "...", "password": "..." }
     """
-    from app.database import get_db, hash_password
+    from app.database import get_db
 
     data = request.get_json(silent=True) or {}
-    email = data.get("email", "").strip()
+    email = (data.get("email") or data.get("username") or "").strip().lower()
     password = data.get("password", "")
 
     if not email or not password:
@@ -80,10 +103,16 @@ def login():
 
     conn = get_db()
     row = conn.execute(
-        "SELECT id, password_hash FROM users WHERE email = ?", (email,)
+        "SELECT id, password_hash FROM users "
+        "WHERE lower(email) = ? OR lower(student_id) = ?",
+        (email, email),
     ).fetchone()
 
-    if row is None or row["password_hash"] != hash_password(password):
+    if row is None:
+        log.warning("login failed: no user matched %r", email)
+        return jsonify({"error": "Invalid email or password."}), 401
+    if not _password_matches(row["password_hash"], password):
+        log.warning("login failed: bad password for user_id=%s", row["id"])
         return jsonify({"error": "Invalid email or password."}), 401
 
     token = _generate_token()
@@ -91,12 +120,16 @@ def login():
         "user_id": row["id"],
         "expires_at": time.time() + SESSION_LIFETIME,
     }
+    session.clear()
+    session["user_id"] = row["id"]
+
     user_row = conn.execute(
         "SELECT id, student_id, email, display_name, contact_number "
         "FROM users WHERE id = ?",
         (row["id"],),
     ).fetchone()
 
+    log.info("login ok: user_id=%s", row["id"])
     return jsonify({"token": token, "user": dict(user_row)}), 200
 
 
@@ -110,12 +143,19 @@ def logout():
         200 — logged out
         401 — no active session
     """
+    had_session = session.get("user_id") is not None
+    session.clear()
+
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
+        if had_session:
+            return jsonify({"message": "Logged out successfully."}), 200
         return jsonify({"error": "No active session."}), 401
 
     token = auth_header[len("Bearer "):]
     if token not in _active_tokens:
+        if had_session:
+            return jsonify({"message": "Logged out successfully."}), 200
         return jsonify({"error": "No active session."}), 401
 
     del _active_tokens[token]

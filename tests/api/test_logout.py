@@ -104,6 +104,27 @@ class TestLoginRegression(SwapLahTestCase):
         resp = self._client.get("/login")
         self.assertEqual(resp.status_code, 200)
 
+    def test_browser_session_login_and_logout_flow(self):
+        """UI login also creates a browser session cookie for page navigation."""
+        self.create_user()
+
+        login_resp = self._client.post(
+            "/api/auth/login",
+            json={"email": "alice@student.nyp.edu.sg", "password": "Password1!"},
+        )
+        self.assertEqual(login_resp.status_code, 200)
+
+        profile_resp = self._client.get("/profile")
+        self.assertEqual(profile_resp.status_code, 200)
+        self.assertIn(b'profile-container', profile_resp.data)
+
+        logout_resp = self._client.post("/api/auth/logout")
+        self.assertEqual(logout_resp.status_code, 200)
+
+        blocked_resp = self._client.get("/profile")
+        self.assertIn(blocked_resp.status_code, (301, 302))
+        self.assertIn("login", blocked_resp.headers.get("Location", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

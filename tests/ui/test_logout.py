@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
+    from selenium.common.exceptions import WebDriverException
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.support.ui import WebDriverWait
@@ -70,7 +71,12 @@ class TestLogoutUI(unittest.TestCase):
         if not cls.base_url:
             raise unittest.SkipTest(_SKIP_REASON)
 
-        cls.driver = _build_driver()
+        try:
+            cls.driver = _build_driver()
+        except WebDriverException as exc:
+            raise unittest.SkipTest(
+                f"Selenium tests skipped: ChromeDriver unavailable ({exc.msg})"
+            ) from exc
         cls.driver.implicitly_wait(5)
 
     @classmethod
