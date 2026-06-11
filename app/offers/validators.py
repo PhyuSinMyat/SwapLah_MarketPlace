@@ -60,7 +60,7 @@ def validate_swap_listing_id(swap_listing_id, buyer_listings):
         return False, "Swap listing ID must be a valid integer"
 
     if listing_id not in buyer_listings:
-        return False, "Swap listing must be owned by the buyer"
+        return False, "You can only offer items from your own listings."
 
     return True, None
 

@@ -160,7 +160,7 @@ def submit_offer():
         return error_response
 
     if offer_type == "price":
-        price_offer = data.get("price_offer")
+        price_offer = data.get("proposed_price")
         return _handle_price_offer(listing_id, buyer_id, price_offer, conn)
 
     swap_listing_id = data.get("swap_listing_id")
