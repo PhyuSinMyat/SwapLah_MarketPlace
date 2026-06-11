@@ -1,6 +1,7 @@
 """SwapLah Flask application factory."""
 
 from flask import Flask
+import logging
 
 from app.auth.routes import auth_bp
 from app.profile.routes import profile_bp
@@ -17,5 +18,15 @@ def create_app(config: dict | None = None) -> Flask:
 
     flask_app.register_blueprint(auth_bp, url_prefix="/api/auth")
     flask_app.register_blueprint(profile_bp)
+    logging.basicConfig(level=logging.INFO)   # so login log lines show in CI
+
+    @app.after_request
+    def _no_store(response):
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, max-age=0"
+        )
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return response
 
     return flask_app
