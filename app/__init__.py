@@ -1,10 +1,12 @@
 """SwapLah Flask application factory."""
 
-from flask import Flask
 import logging
+
+from flask import Flask
 
 from app.auth.routes import auth_bp
 from app.profile.routes import profile_bp
+from app.offers.routes import offers_bp
 
 
 def create_app(config: dict | None = None) -> Flask:
@@ -18,6 +20,7 @@ def create_app(config: dict | None = None) -> Flask:
 
     flask_app.register_blueprint(auth_bp, url_prefix="/api/auth")
     flask_app.register_blueprint(profile_bp)
+    flask_app.register_blueprint(offers_bp, url_prefix="/api")
     logging.basicConfig(level=logging.INFO)   # so login log lines show in CI
 
     def _no_store(response):
