@@ -19,8 +19,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-SELENIUM_BASE_URL = os.environ.get("SELENIUM_BASE_URL", "")
-
 try:
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
@@ -60,15 +58,20 @@ def _api_login(base_url: str, email: str, password: str) -> str:
         return json.loads(r.read())["token"]
 
 
-@unittest.skipUnless(SELENIUM_BASE_URL and SELENIUM_AVAILABLE, _SKIP_REASON)
 class TestLogoutUI(unittest.TestCase):
     """Selenium UI tests for the logout flow."""
 
     @classmethod
     def setUpClass(cls):
+        if not SELENIUM_AVAILABLE:
+            raise unittest.SkipTest(_SKIP_REASON)
+
+        cls.base_url = os.environ.get("SELENIUM_BASE_URL", "")
+        if not cls.base_url:
+            raise unittest.SkipTest(_SKIP_REASON)
+
         cls.driver = _build_driver()
         cls.driver.implicitly_wait(5)
-        cls.base_url = SELENIUM_BASE_URL
 
     @classmethod
     def tearDownClass(cls):

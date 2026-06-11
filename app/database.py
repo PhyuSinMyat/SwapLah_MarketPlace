@@ -8,8 +8,11 @@ after, so all routes share the exact same connection object.
 """
 
 import hashlib
+import os
 import sqlite3
 import threading
+
+from flask import current_app, has_app_context
 
 _test_conn = None
 _lock = threading.Lock()
@@ -25,11 +28,22 @@ def clear_test_connection():
     _test_conn = None
 
 
+def _get_db_path() -> str:
+    """Return the configured SQLite database path."""
+    path = os.environ.get("SWAPLAH_DATABASE")
+    if path:
+        return path
+    if has_app_context():
+        return current_app.config.get("DATABASE", "swaplah.db")
+    return "swaplah.db"
+
+
 def get_db():
     """Return the active SQLite connection."""
     if _test_conn is not None:
         return _test_conn
-    conn = sqlite3.connect("swaplah.db", check_same_thread=False)
+    db_path = _get_db_path()
+    conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 

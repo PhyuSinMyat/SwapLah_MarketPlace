@@ -50,14 +50,10 @@ pytest:
 # ---------------------------------------------------------------------------
 selenium:
   stage: ui-test
-  variables:
-    SELENIUM_BASE_URL: "http://localhost:5000"
   script:
     - apt-get update -qq && apt-get install -y chromium chromium-driver --quiet
     - pip install selenium --quiet
-    - flask --app wsgi run --host=0.0.0.0 --port=5000 &
-    - sleep 3
-    - python -m unittest tests.ui.test_logout -v
+    - pytest tests/ui/test_logout.py -v
   needs:
     - pytest
   # Selenium is best-effort in CI — failures are flagged but don't block merge
