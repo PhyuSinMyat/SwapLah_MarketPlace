@@ -1,0 +1,24 @@
+[MASTER]
+ignore=venv
+jobs=1
+
+[MESSAGES CONTROL]
+disable=
+    missing-module-docstring,
+    missing-function-docstring,
+    missing-class-docstring,
+    invalid-name,
+    too-few-public-methods,
+    too-many-arguments,
+    too-many-branches,
+    too-many-statements,
+    too-many-instance-attributes,
+    line-too-long
+
+[FORMAT]
+max-line-length=100
+
+[REPORTS]
+output-format=text
+reports=no
+score=yes
