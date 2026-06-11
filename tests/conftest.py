@@ -37,11 +37,13 @@ def live_server():
         "INSERT INTO users (student_id, email, display_name, contact_number, password_hash) "
         "VALUES (?, ?, ?, ?, ?)",
         (
+            (
             "S1000001A",
-            "alice@student.nyp.edu.sg",
-            "Alice",
+            "alex@mymail.nyp.edu.sg",
+            "AlexNYP",
             "91234567",
-            hash_password("Password1!"),
+            hash_password("SecurePass1"),
+),
         ),
     )
     conn.commit()
