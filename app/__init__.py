@@ -1,29 +1,21 @@
+"""SwapLah Flask application factory."""
+
 from flask import Flask
-from flask_sqlalchemy import SQLAlchemy
+
+from app.auth.routes import auth_bp
+from app.profile.routes import profile_bp
 
 
-db = SQLAlchemy()
-
-
-def create_app(config=None):
-    app = Flask(__name__, instance_relative_config=False)
-    app.config.from_mapping(
-        SECRET_KEY="dev",
-        SQLALCHEMY_DATABASE_URI="sqlite:///swaplah.db",
-        SQLALCHEMY_TRACK_MODIFICATIONS=False,
-    )
+def create_app(config: dict | None = None) -> Flask:
+    """Create and configure the Flask application."""
+    flask_app = Flask(__name__)
+    flask_app.config["SECRET_KEY"] = "dev-secret-key"
+    flask_app.config["TESTING"] = False
 
     if config:
-        app.config.update(config)
+        flask_app.config.update(config)
 
-    db.init_app(app)
+    flask_app.register_blueprint(auth_bp, url_prefix="/api/auth")
+    flask_app.register_blueprint(profile_bp)
 
-    with app.app_context():
-        # Ensure models and routes are imported before DB initialization.
-        from app.models.user import User  # noqa: F401
-        from app.routes.auth_routes import auth_bp, profile_bp
-
-        app.register_blueprint(auth_bp)
-        app.register_blueprint(profile_bp)
-
-    return app
+    return flask_app

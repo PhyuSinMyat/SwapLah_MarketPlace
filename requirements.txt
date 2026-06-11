@@ -1,13 +1,14 @@
-Flask==3.0.3
-Flask-SQLAlchemy==3.1.1
-Flask-Login==0.6.3
-Werkzeug==3.0.3
-pytest==8.3.2
-pytest-cov==4.1.0
-selenium==4.10.0
-bcrypt==5.0.0
-webdriver-manager
-bandit==1.7.5
-safety==2.3.5
-pylint==3.2.6
-detect-secrets==1.4.0
+# Core
+Flask>=3.0
+
+# Testing (install with: pip install -r requirements.txt)
+# pytest and pytest-cov are the preferred runners in CI (python:3.11-slim)
+# When unavailable, use: python -m unittest
+pytest>=7.0
+pytest-cov>=4.0
+
+# Static analysis
+pylint>=3.0
+
+# Selenium (UI test stage only)
+selenium>=4.0
