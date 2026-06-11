@@ -255,4 +255,124 @@ def get_listing_offers(listing_id):
     }), 200
 
 
+def _get_offer_with_listing(offer_id, conn):
+    """Fetch offer with listing details for acceptance validation."""
+    return conn.execute("""
+        SELECT
+            o.*,
+            l.seller_id, l.title as listing_title, l.is_deleted
+        FROM offers o
+        JOIN listings l ON o.listing_id = l.id
+        WHERE o.id = ?
+    """, (offer_id,)).fetchone()
+
+
+def _accept_and_reject_offers(offer_id, listing_id, conn):
+    """Accept offer and auto-reject competing offers atomically."""
+    conn.execute(
+        """UPDATE offers
+           SET status = 'accepted', updated_at = datetime('now')
+           WHERE id = ?""",
+        (offer_id,)
+    )
+
+    result = conn.execute(
+        """UPDATE offers
+           SET status = 'rejected', updated_at = datetime('now')
+           WHERE listing_id = ? AND id != ? AND status = 'pending'""",
+        (listing_id, offer_id)
+    )
+
+    return result.rowcount
+
+
+def _create_transaction(offer, conn):
+    """Create transaction record for accepted offer."""
+    transaction_type = "sale" if offer["offer_type"] == "price" else "swap"
+    amount = offer["price_offer"] if offer["offer_type"] == "price" else None
+
+    cursor = conn.execute("""
+        INSERT INTO transactions
+        (offer_id, listing_id, seller_id, buyer_id,
+         transaction_type, amount, status)
+        VALUES (?, ?, ?, ?, ?, ?, 'completed')
+    """, (
+        offer["id"],
+        offer["listing_id"],
+        offer["seller_id"],
+        offer["buyer_id"],
+        transaction_type,
+        amount
+    ))
+
+    return cursor.lastrowid, transaction_type
+
+
+def _validate_offer_acceptance(offer, current_user_id):
+    """Validate offer can be accepted (ownership, status, listing).
+
+    Returns: error_response or None
+    """
+    if not offer:
+        return jsonify({"error": "Offer not found"}), 404
+
+    if offer["seller_id"] != current_user_id:
+        return jsonify({"error": "Only listing owner can accept offers"}), 403
+
+    if offer["is_deleted"]:
+        return jsonify({
+            "error": "Cannot accept offer on deleted or unavailable listing"
+        }), 400
+
+    if offer["status"] != "pending":
+        return jsonify({
+            "error": f"This offer has already been {offer['status']}"
+        }), 409
+
+    return None
+
+
+@offers_bp.route("/offers/<int:offer_id>/accept", methods=["PUT"])
+@require_auth
+def accept_offer(offer_id):
+    """Accept an offer and auto-reject all others (US-13).
+
+    All 10 acceptance criteria covered.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    # AC6, AC7, AC8: Validate offer can be accepted
+    offer = _get_offer_with_listing(offer_id, conn)
+    error_response = _validate_offer_acceptance(offer, current_user_id)
+    if error_response:
+        return error_response
+
+    # AC4: Atomic operation with rollback
+    try:
+        # AC3: Accept offer and auto-reject competing offers
+        rejected_count = _accept_and_reject_offers(
+            offer_id, offer["listing_id"], conn
+        )
+
+        # AC2: Create transaction record
+        transaction_id, transaction_type = _create_transaction(offer, conn)
+
+        conn.commit()
+
+        return jsonify({
+            "message": "Offer accepted and transaction created successfully",
+            "offer_id": offer_id,
+            "transaction_id": transaction_id,
+            "rejected_count": rejected_count,
+            "transaction_type": transaction_type
+        }), 200
+
+    except (ValueError, TypeError, KeyError):
+        conn.rollback()
+        return jsonify({
+            "error": "Failed to accept offer. Please try again."
+        }), 500
+
+
 # Additional routes will be added in subsequent steps
