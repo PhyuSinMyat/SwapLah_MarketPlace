@@ -86,7 +86,7 @@ class TestSwapListingValidation(unittest.TestCase):
         buyer_listings = [1, 2, 3]
         is_valid, error = validate_swap_listing_id(99, buyer_listings)
         self.assertFalse(is_valid)
-        self.assertIn("owned by the buyer", error.lower())
+        self.assertIn("your own listings", error.lower())
 
     def test_swap_listing_none(self):
         """None swap listing should fail"""
@@ -104,7 +104,7 @@ class TestSwapListingValidation(unittest.TestCase):
         """Swap listing with empty buyer list should fail"""
         is_valid, error = validate_swap_listing_id(1, [])
         self.assertFalse(is_valid)
-        self.assertIn("owned by the buyer", error.lower())
+        self.assertIn("your own listings", error.lower())
 
 
 class TestOfferOwnershipValidation(unittest.TestCase):
