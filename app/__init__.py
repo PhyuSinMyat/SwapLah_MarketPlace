@@ -1,7 +1,8 @@
 """SwapLah Flask application factory."""
 
-from flask import Flask
 import logging
+
+from flask import Flask
 
 from app.auth.routes import auth_bp
 from app.profile.routes import profile_bp
