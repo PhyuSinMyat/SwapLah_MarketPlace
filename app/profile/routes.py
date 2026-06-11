@@ -43,6 +43,18 @@ def profile_page():
     if user_id is None:
         return redirect(url_for("profile.login_page"))
 
+    # API clients that supply a Bearer token should receive JSON data.
+    if request.headers.get("Authorization", "").startswith("Bearer "):
+        conn = get_db()
+        row = conn.execute(
+            "SELECT id, student_id, email, display_name, contact_number "
+            "FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return jsonify({"error": "User not found."}), 404
+        return jsonify({"user": dict(row)}), 200
+
     response = make_response(render_template("profile.html"))
     response.headers["Cache-Control"] = "no-store"
     return response
