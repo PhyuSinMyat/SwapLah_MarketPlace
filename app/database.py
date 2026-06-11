@@ -60,6 +60,64 @@ def init_db(conn=None):
             contact_number  TEXT,
             password_hash   TEXT    NOT NULL
         );
+
+        -- LISTINGS TABLE (for offers and transactions integration)
+        CREATE TABLE IF NOT EXISTS listings (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            seller_id       INTEGER NOT NULL,
+            title           TEXT NOT NULL,
+            description     TEXT,
+            price           TEXT,
+            category        TEXT,
+            condition       TEXT CHECK(condition IN ('New', 'Like New', 'Good', 'Fair')),
+            image_url       TEXT,
+            listing_date    TEXT NOT NULL DEFAULT (date('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            is_deleted      INTEGER DEFAULT 0,
+            FOREIGN KEY (seller_id) REFERENCES users(id)
+        );
+
+        -- OFFERS TABLE
+        CREATE TABLE IF NOT EXISTS offers (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id      INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            offer_type      TEXT NOT NULL CHECK(offer_type IN ('price', 'swap')),
+            price_offer     REAL,
+            swap_listing_id INTEGER,
+            status          TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(status IN ('pending', 'accepted', 'rejected')),
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id),
+            FOREIGN KEY (swap_listing_id) REFERENCES listings(id)
+        );
+
+        -- TRANSACTIONS TABLE
+        CREATE TABLE IF NOT EXISTS transactions (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            offer_id        INTEGER NOT NULL UNIQUE,
+            listing_id      INTEGER NOT NULL,
+            seller_id       INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            transaction_type TEXT NOT NULL CHECK(transaction_type IN ('sale', 'swap')),
+            amount          REAL,
+            status          TEXT NOT NULL DEFAULT 'completed'
+                            CHECK(status IN ('completed', 'cancelled')),
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (offer_id) REFERENCES offers(id),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (seller_id) REFERENCES users(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id)
+        );
+
+        -- INDEXES FOR PERFORMANCE
+        CREATE INDEX IF NOT EXISTS idx_offers_listing ON offers(listing_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_buyer ON offers(buyer_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
+        CREATE INDEX IF NOT EXISTS idx_transactions_seller ON transactions(seller_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_buyer ON transactions(buyer_id);
     """)
     c.commit()
 
