@@ -34,18 +34,16 @@ def live_server():
     conn.row_factory = sqlite3.Row
     init_db(conn)
     conn.execute(
-        "INSERT INTO users (student_id, email, display_name, contact_number, password_hash) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (
-            (
-            "S1000001A",
-            "alex@mymail.nyp.edu.sg",
-            "AlexNYP",
-            "91234567",
-            hash_password("SecurePass1"),
-),
-        ),
-    )
+    "INSERT INTO users (student_id, email, display_name, contact_number, password_hash) "
+    "VALUES (?, ?, ?, ?, ?)",
+    (
+        "S1000001A",
+        "alex@mymail.nyp.edu.sg",
+        "AlexNYP",
+        "91234567",
+        hash_password("SecurePass1"),
+    ),
+)
     conn.commit()
     conn.close()
 
