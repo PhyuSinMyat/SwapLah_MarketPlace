@@ -128,3 +128,51 @@ def seed_review(db, txn_id, reviewer_id, reviewee_id, rating, comment=None,
             (txn_id, reviewer_id, reviewee_id, rating, comment),
         )
     db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Admin-epic seed/login helpers (US-05, US-08) — append-only.
+# seed_account writes the admin columns (added by the db.py migration) and a
+# real bcrypt password so the login flow (US-08 AC3) can be exercised.
+# ---------------------------------------------------------------------------
+
+def seed_account(db, user_id, email=None, display_name='User',
+                 password='password1', is_admin=0,
+                 account_status='active', student_id=None):
+    """Insert a full users row including admin columns + a bcrypt password."""
+    import bcrypt
+    pw_hash = bcrypt.hashpw(
+        password.encode('utf-8'), bcrypt.gensalt()
+    ).decode('utf-8')
+    db.execute(
+        'INSERT INTO users '
+        '(id, student_id, first_name, last_name, display_name, email, '
+        ' contact_number, password_hash, is_admin, account_status) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (
+            user_id,
+            student_id or f'24{user_id:04d}A',
+            'First', 'Last', display_name,
+            email or f'user{user_id}@mymail.nyp.edu.sg',
+            '91234567', pw_hash, is_admin, account_status,
+        ),
+    )
+    db.commit()
+
+
+def seed_report(db, report_id, listing_id, reporter_id, reason='Spam',
+                description='bad listing', status='PENDING'):
+    """Insert a report row."""
+    db.execute(
+        'INSERT INTO reports '
+        '(id, listing_id, reporter_id, reason, description, status) '
+        'VALUES (?, ?, ?, ?, ?, ?)',
+        (report_id, listing_id, reporter_id, reason, description, status),
+    )
+    db.commit()
+
+
+def login_session(client, user_id):
+    """Authenticate the test client as *user_id* by setting the session key."""
+    with client.session_transaction() as sess:
+        sess['user_id'] = user_id

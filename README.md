@@ -98,6 +98,12 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/users/<id>/reviews` | required | Reviews + average rating (`?sort=`, `?rating=`) |
 | POST | `/api/reviews` | required | Submit a review for an ACCEPTED transaction |
 | GET | `/users/<id>/profile` | required (page) | Seller profile page |
+| GET | `/api/admin/reports` | admin | US-05 — list all reports |
+| POST | `/api/admin/reports/<id>/remove` | admin | US-05 — remove listing (`status='removed'`) + resolve |
+| POST | `/api/admin/reports/<id>/dismiss` | admin | US-05 — resolve report, keep listing |
+| GET | `/api/admin/users` | admin | US-08 — list all users |
+| POST | `/api/admin/users/<id>/suspend` | admin | US-08 — suspend a non-admin user |
+| POST | `/api/admin/users/<id>/reinstate` | admin | US-08 — reinstate a suspended user |
 
 ---
 
