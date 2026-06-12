@@ -1,93 +1,16 @@
-
-# Flask / local config
-instance/
-.env.local
-.env.*.local
 .env
-*.env
-
-
-
-
-
-
-
-# Python
+*.pyc
 __pycache__/
-*.py[cod]
-*$py.class
-
-# Virtual environments
-venv/
-.venv/
-env/
-ENV/
-
-# Environment variables
-.env
-.env.*
-
-# Flask
-instance/
-.webassets-cache
-
-# Database files
 *.db
-*.sqlite
-*.sqlite3
-
-# Pytest
 .pytest_cache/
+htmlcov/
 .coverage
 coverage.xml
-htmlcov/
+instance/
 
-# Selenium
-*.log
-chromedriver.log
-geckodriver.log
-
-# IDEs
+# Editor / tooling (do not commit personal config to the team repo)
+.claude/
+.venv/
+venv/
 .vscode/
 .idea/
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Build / Distribution
-build/
-dist/
-*.egg-info/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# mypy
-.mypy_cache/
-
-# Ruff
-.ruff_cache/
-
-# Pyre
-.pyre/
-
-# Tox
-.tox/
-
-# GitLab CI artifacts
-artifacts/
-reports/
-
-# Node.js (if frontend exists)
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Logs
-*.log
-
-# Temporary files
-*.tmp
-*.temp
