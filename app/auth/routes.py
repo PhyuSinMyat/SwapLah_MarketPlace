@@ -115,6 +115,14 @@ def login():
     ):
         return jsonify({'error': 'Invalid email or password.'}), 401
 
+    # US-08 AC3 (Admin epic, Darian): a suspended account cannot log in.
+    # account_status is added to users by app/db.py's admin migration.
+    if user['account_status'] == 'suspended':
+        return jsonify({
+            'error': 'Your account has been suspended. '
+                     'Please contact the administrator.'
+        }), 403
+
     session.clear()
     session['user_id'] = user['id']
     return jsonify({'message': 'Logged in successfully.', 'user_id': user['id']}), 200

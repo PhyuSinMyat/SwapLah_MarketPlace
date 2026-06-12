@@ -18,6 +18,7 @@ from .listings import listings_bp
 from .core import core_bp
 from .offers import offers_bp
 from .auth import auth_bp
+from .admin import admin_bp
 
 
 def create_app(test_config=None):
@@ -43,4 +44,5 @@ def create_app(test_config=None):
     app.register_blueprint(core_bp)
     app.register_blueprint(offers_bp)
     app.register_blueprint(auth_bp)
+    app.register_blueprint(admin_bp)
     return app
