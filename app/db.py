@@ -36,17 +36,70 @@ def _create_stub_tables(db):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id    TEXT    UNIQUE NOT NULL,
             email         TEXT    UNIQUE NOT NULL,
             display_name  TEXT    NOT NULL,
+            contact_number TEXT,
             password_hash TEXT    NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS transactions (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            listing_id INTEGER NOT NULL,
-            buyer_id   INTEGER NOT NULL REFERENCES users(id),
-            seller_id  INTEGER NOT NULL REFERENCES users(id),
-            status     TEXT    NOT NULL DEFAULT 'PENDING'
+
+        CREATE TABLE IF NOT EXISTS listings (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            seller_id       INTEGER NOT NULL,
+            title           TEXT NOT NULL,
+            description     TEXT,
+            price           TEXT,
+            category        TEXT,
+            condition       TEXT CHECK(condition IN ('New', 'Like New', 'Good', 'Fair')),
+            image_url       TEXT,
+            listing_date    TEXT NOT NULL DEFAULT (date('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            is_deleted      INTEGER DEFAULT 0,
+            FOREIGN KEY (seller_id) REFERENCES users(id)
         );
+
+        CREATE TABLE IF NOT EXISTS offers (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id      INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            offer_type      TEXT NOT NULL CHECK(offer_type IN ('price', 'swap')),
+            price_offer     REAL,
+            swap_listing_id INTEGER,
+            status          TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(status IN ('pending', 'accepted', 'rejected')),
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id),
+            FOREIGN KEY (swap_listing_id) REFERENCES listings(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS transactions (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            offer_id        INTEGER NOT NULL,
+            listing_id      INTEGER NOT NULL,
+            seller_id       INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            transaction_type TEXT NOT NULL CHECK(transaction_type IN ('sale', 'swap')),
+            amount          REAL,
+            status          TEXT NOT NULL DEFAULT 'completed',
+            transaction_date TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (offer_id) REFERENCES offers(id),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (seller_id) REFERENCES users(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_offers_listing
+            ON offers(listing_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_buyer
+            ON offers(buyer_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_status
+            ON offers(status);
+        CREATE INDEX IF NOT EXISTS idx_transactions_seller
+            ON transactions(seller_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_buyer
+            ON transactions(buyer_id);
     """)
 
 
