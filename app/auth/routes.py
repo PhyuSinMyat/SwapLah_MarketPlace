@@ -1,0 +1,166 @@
+"""Authentication routes.
+
+US-01  POST /api/register        — student registration (201 on success)
+US-01  POST /api/login           — start session (200 on success)
+US-01  POST /api/logout          — end session
+US-04  GET  /profile             — own profile (must be logged in)
+US-04  GET  /profile/<user_id>   — own profile by explicit id (403 for others)
+"""
+import re
+import bcrypt
+from flask import request, jsonify, session
+
+from app.db import get_db
+from . import auth_bp
+
+_NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _validate_register(data):
+    """Return (error_message, http_status) or (None, None) if valid."""
+    required = [
+        'student_id', 'first_name', 'last_name',
+        'display_name', 'email', 'contact_number', 'password',
+    ]
+    for field in required:
+        if not str(data.get(field, '')).strip():
+            return f'{field} is required', 400
+
+    if not _NYP_EMAIL_RE.match(data['email'].strip()):
+        return 'Only NYP email addresses (@mymail.nyp.edu.sg) are accepted.', 400
+
+    if len(data['password']) < 8:
+        return 'Password must be at least 8 characters.', 400
+
+    if len(re.sub(r'\D', '', data['contact_number'])) < 8:
+        return 'Contact Number must be at least 8 digits.', 400
+
+    return None, None
+
+
+# ---------------------------------------------------------------------------
+# US-01: Registration
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/api/register', methods=['POST'])
+def register():
+    """US-01: Create a new student account."""
+    if session.get('user_id'):
+        return jsonify({'redirect': '/dashboard'}), 302
+
+    data = request.get_json(silent=True) or {}
+
+    error, status = _validate_register(data)
+    if error:
+        return jsonify({'error': error}), status
+
+    db = get_db()
+
+    if db.execute('SELECT id FROM users WHERE email = ?',
+                  (data['email'].strip().lower(),)).fetchone():
+        return jsonify({'error': 'An account with this email already exists.'}), 409
+
+    if db.execute('SELECT id FROM users WHERE student_id = ?',
+                  (data['student_id'].strip(),)).fetchone():
+        return jsonify({'error': 'This Student ID is already registered.'}), 409
+
+    pw_hash = bcrypt.hashpw(
+        data['password'].encode('utf-8'), bcrypt.gensalt()
+    ).decode('utf-8')
+
+    db.execute(
+        'INSERT INTO users '
+        '(student_id, first_name, last_name, display_name, email, contact_number, password_hash) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (
+            data['student_id'].strip(),
+            data['first_name'].strip(),
+            data['last_name'].strip(),
+            data['display_name'].strip(),
+            data['email'].strip().lower(),
+            data['contact_number'].strip(),
+            pw_hash,
+        ),
+    )
+    db.commit()
+
+    return jsonify({'message': 'Account created successfully. Please log in.'}), 201
+
+
+# ---------------------------------------------------------------------------
+# US-01: Login / Logout
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/api/login', methods=['POST'])
+def login():
+    """US-01: Authenticate and start a session."""
+    data = request.get_json(silent=True) or {}
+    email = str(data.get('email', '')).strip().lower()
+    password = str(data.get('password', ''))
+
+    if not email or not password:
+        return jsonify({'error': 'Email and password are required.'}), 400
+
+    db = get_db()
+    user = db.execute(
+        'SELECT * FROM users WHERE email = ?', (email,)
+    ).fetchone()
+
+    if not user or not bcrypt.checkpw(
+        password.encode('utf-8'), user['password_hash'].encode('utf-8')
+    ):
+        return jsonify({'error': 'Invalid email or password.'}), 401
+
+    session.clear()
+    session['user_id'] = user['id']
+    return jsonify({'message': 'Logged in successfully.', 'user_id': user['id']}), 200
+
+
+@auth_bp.route('/api/logout', methods=['POST'])
+def logout():
+    """US-01: End the current session."""
+    session.clear()
+    return jsonify({'message': 'Logged out successfully.'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-04: Profile
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/profile', methods=['GET'])
+@auth_bp.route('/profile/<int:user_id>', methods=['GET'])
+def profile(user_id=None):
+    """US-04: Return the logged-in user's profile (no password fields)."""
+    current_user_id = session.get('user_id')
+
+    if not current_user_id:
+        return jsonify({'error': 'Unauthorized. Please log in.', 'redirect': '/login'}), 401
+
+    target_id = user_id if user_id is not None else current_user_id
+
+    if target_id != current_user_id:
+        return jsonify({'error': 'Forbidden. You may only view your own profile.'}), 403
+
+    db = get_db()
+    user = db.execute(
+        'SELECT id, student_id, first_name, last_name, display_name, email, contact_number '
+        'FROM users WHERE id = ?',
+        (current_user_id,),
+    ).fetchone()
+
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
+
+    return jsonify({
+        'id': user['id'],
+        'student_id': user['student_id'],
+        'first_name': user['first_name'],
+        'last_name': user['last_name'],
+        'display_name': user['display_name'],
+        'email': user['email'],
+        'contact_number': user['contact_number'],
+    }), 200
