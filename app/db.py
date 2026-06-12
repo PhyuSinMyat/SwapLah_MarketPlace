@@ -36,7 +36,7 @@ def _create_stub_tables(db):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            student_id    TEXT    UNIQUE NOT NULL,
+            student_id    TEXT    UNIQUE,
             email         TEXT    UNIQUE NOT NULL,
             display_name  TEXT    NOT NULL,
             contact_number TEXT,
@@ -76,14 +76,14 @@ def _create_stub_tables(db):
 
         CREATE TABLE IF NOT EXISTS transactions (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
-            offer_id        INTEGER NOT NULL,
+            offer_id        INTEGER,
             listing_id      INTEGER NOT NULL,
             seller_id       INTEGER NOT NULL,
             buyer_id        INTEGER NOT NULL,
-            transaction_type TEXT NOT NULL CHECK(transaction_type IN ('sale', 'swap')),
+            transaction_type TEXT,
             amount          REAL,
-            status          TEXT NOT NULL DEFAULT 'completed',
-            transaction_date TEXT NOT NULL DEFAULT (datetime('now')),
+            status          TEXT NOT NULL DEFAULT 'PENDING',
+            transaction_date TEXT DEFAULT (datetime('now')),
             FOREIGN KEY (offer_id) REFERENCES offers(id),
             FOREIGN KEY (listing_id) REFERENCES listings(id),
             FOREIGN KEY (seller_id) REFERENCES users(id),

@@ -52,11 +52,13 @@ def auth_client(app, client):  # pylint: disable=redefined-outer-name
 # Seed helpers — call inside `with app.app_context()` blocks in tests
 # ---------------------------------------------------------------------------
 
-def seed_user(db, user_id, display_name='Test User', email=None):
+def seed_user(db, user_id, display_name='Test User', email=None, student_id=None):
     """Insert a minimal user row."""
     db.execute(
-        'INSERT INTO users (id, email, display_name, password_hash) VALUES (?, ?, ?, ?)',
-        (user_id, email or f'user{user_id}@nyp.edu.sg', display_name, 'hashed_pw'),
+        'INSERT INTO users (id, student_id, email, display_name, password_hash) '
+        'VALUES (?, ?, ?, ?, ?)',
+        (user_id, student_id or f'S100000{user_id}A',
+         email or f'user{user_id}@nyp.edu.sg', display_name, 'hashed_pw'),
     )
     db.commit()
 
