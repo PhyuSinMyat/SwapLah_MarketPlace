@@ -1,8 +1,0 @@
-[MASTER]
-ignore=venv
-
-[FORMAT]
-max-line-length=100
-
-[REPORTS]
-score=yes
