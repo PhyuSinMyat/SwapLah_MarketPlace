@@ -71,6 +71,27 @@ def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED'):
     db.commit()
 
 
+def seed_listing(db, listing_id, seller_id, title='Test Item',
+                 description='A gently used test item', price=10.0,
+                 category='Textbooks', condition='Good', image='item.jpg',
+                 status='active', timestamp='2020-01-01 00:00:00'):
+    """Insert a listing row directly (bypasses route logic for test setup).
+
+    *timestamp* seeds both created_at and updated_at to a fixed time in the
+    past so US-07/AC2 can assert that an edit bumps updated_at to a newer value
+    (CURRENT_TIMESTAMP only has 1-second resolution).
+    """
+    db.execute(
+        'INSERT INTO listings '
+        '(id, seller_id, title, description, price, category, condition, '
+        'image, status, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (listing_id, seller_id, title, description, price, category, condition,
+         image, status, timestamp, timestamp),
+    )
+    db.commit()
+
+
 def seed_review(db, txn_id, reviewer_id, reviewee_id, rating, comment=None,
                 created_at=None):
     """Insert a review row directly (bypasses route logic for test setup).

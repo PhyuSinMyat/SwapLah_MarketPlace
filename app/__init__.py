@@ -14,6 +14,7 @@ from flask import Flask
 
 from .db import init_db, init_app as db_init_app
 from .reviews import reviews_bp
+from .listings import listings_bp
 from .core import core_bp
 
 
@@ -24,6 +25,7 @@ def create_app(test_config=None):
     app.config.from_mapping(
         SECRET_KEY=os.environ.get('SECRET_KEY', 'dev-only-key-change-me'),
         DATABASE=os.environ.get('DATABASE', 'swaplah.db'),
+        UPLOAD_FOLDER=os.environ.get('UPLOAD_FOLDER', 'uploads'),
     )
 
     if test_config is not None:
@@ -35,5 +37,6 @@ def create_app(test_config=None):
         init_db()
 
     app.register_blueprint(reviews_bp)
+    app.register_blueprint(listings_bp)
     app.register_blueprint(core_bp)
     return app
