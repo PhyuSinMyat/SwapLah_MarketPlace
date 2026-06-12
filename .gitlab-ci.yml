@@ -78,3 +78,16 @@ coverage:
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
+
+# The security analyzers run in their own images (e.g. the Secret Detection
+# image is a Go/gitleaks binary with NO Python) and provide their own script.
+# They must NOT inherit the global `default.before_script` above, which calls
+# `python`/`pip` — that fails with exit 127 (`python: not found`) in those
+# images. Override with an empty before_script so each analyzer runs as the
+# template intends. (semgrep-sast only passed before by luck: its image
+# happens to bundle Python.)
+secret_detection:
+  before_script: []
+
+semgrep-sast:
+  before_script: []
