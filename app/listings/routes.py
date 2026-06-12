@@ -21,6 +21,7 @@ from .validators import (
     validate_create,
     validate_edit,
     normalize_price,
+    validate_category,
     EDITABLE_FIELDS,
 )
 
@@ -74,6 +75,60 @@ def _extract_payload():
 def _clean(value):
     """Trim surrounding whitespace from string values; pass others through."""
     return value.strip() if isinstance(value, str) else value
+
+
+def _build_listing_payload(row):
+    """Convert a listings row into the public API response shape."""
+    return {
+        'id': row['id'],
+        'seller_id': row['seller_id'],
+        'title': row['title'],
+        'description': row['description'],
+        'price': row['price'],
+        'category': row['category'],
+        'condition': row['condition'],
+        'image': row['image'],
+        'created_at': row['created_at'],
+        'updated_at': row['updated_at'],
+    }
+
+
+# ---------------------------------------------------------------------------
+# US-16 + US-17  GET /api/listings
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/api/listings', methods=['GET'])
+def list_listings():
+    """US-16/US-17: search and filter public listings."""
+    search_term = (request.args.get('search') or '').strip()
+    category = (request.args.get('category') or '').strip()
+
+    if category:
+        err = validate_category(category)
+        if err:
+            return jsonify({'error': err}), 400
+
+    query = (
+        'SELECT id, seller_id, title, description, price, category, condition, '
+        'image, created_at, updated_at '
+        'FROM listings '
+        "WHERE status = 'active'"
+    )
+    params = []
+
+    if category:
+        query += ' AND category = ?'
+        params.append(category)
+
+    if search_term:
+        query += ' AND (LOWER(title) LIKE ? OR LOWER(description) LIKE ?)'
+        like_term = f'%{search_term.lower()}%'
+        params.extend([like_term, like_term])
+
+    query += ' ORDER BY created_at DESC, id DESC'
+
+    rows = get_db().execute(query, params).fetchall()
+    return jsonify([_build_listing_payload(row) for row in rows]), 200
 
 
 # ---------------------------------------------------------------------------
