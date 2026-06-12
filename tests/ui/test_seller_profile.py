@@ -14,6 +14,7 @@ from selenium import webdriver  # noqa: E402
 from selenium.webdriver.common.by import By  # noqa: E402
 from selenium.webdriver.support.ui import WebDriverWait  # noqa: E402
 from selenium.webdriver.support import expected_conditions as EC  # noqa: E402
+from selenium.common.exceptions import WebDriverException  # noqa: E402
 
 
 @pytest.fixture(scope='module')
@@ -22,10 +23,23 @@ def driver():
     options.add_argument('--headless')
     options.add_argument('--no-sandbox')
     options.add_argument('--disable-dev-shm-usage')
-    drv = webdriver.Chrome(options=options)
+    try:
+        drv = webdriver.Chrome(options=options)
+    except WebDriverException as exc:
+        pytest.skip(f'Chrome/chromedriver not available: {exc}')
     drv.implicitly_wait(5)
     yield drv
     drv.quit()
+
+
+def _require_server():
+    """Skip (never fail) when no dev server is reachable at BASE_URL."""
+    import urllib.request
+    import urllib.error
+    try:
+        urllib.request.urlopen(BASE_URL, timeout=2)
+    except (urllib.error.URLError, OSError):
+        pytest.skip(f'No dev server reachable at {BASE_URL} — run `python run.py` first')
 
 
 def _login(driver):
@@ -37,9 +51,15 @@ def _login(driver):
 # US-10 AC5: unauthenticated redirect
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skip(reason='Requires running dev server — run manually')
 def test_us10_ac5_unauthenticated_redirects_to_login(driver):
-    """AC5: not logged in → redirected to /login page."""
+    """AC5: not logged in → redirected to /login page.
+
+    This is the one Selenium test wired to actually run: it needs no login
+    flow (it only asserts the unauthenticated redirect). It skips cleanly when
+    the browser or dev server is unavailable, so CI without Chrome stays green.
+    Run it for real locally with: `python run.py`, then `pytest tests/ui`.
+    """
+    _require_server()
     driver.delete_all_cookies()
     driver.get(f'{BASE_URL}/users/2/profile')
     assert 'login' in driver.current_url.lower()

@@ -76,6 +76,18 @@ def _fetch_reviews(db, seller_id, sort, rating):
     return db.execute(base, params).fetchall()
 
 
+def _rating_summary(db, seller_id):
+    """Overall average (1 dp) + total count across ALL of a seller's reviews.
+
+    Computed independently of any sort/rating filter so the headline trust
+    metrics stay stable when the displayed list is filtered (US-09 AC1/AC5).
+    """
+    rows = db.execute(
+        'SELECT rating FROM reviews WHERE reviewee_id = ?', (seller_id,)
+    ).fetchall()
+    return calculate_average_rating(rows), len(rows)
+
+
 # ---------------------------------------------------------------------------
 # US-09 + US-20  GET /api/users/<seller_id>/reviews
 # ---------------------------------------------------------------------------
@@ -107,14 +119,14 @@ def get_seller_reviews(seller_id):
     if err:
         return jsonify({'error': err}), 400
 
+    # average + count = ALL reviews (overall trust metric); list = filtered view
+    average, total = _rating_summary(db, seller_id)
     rows = _fetch_reviews(db, seller_id, sort, rating)
-    reviews = _build_review_list(rows)
-    rating_inputs = [{'rating': r['rating']} for r in reviews]
 
     return jsonify({
-        'average_rating': calculate_average_rating(rating_inputs),
-        'review_count': len(reviews),
-        'reviews': reviews,
+        'average_rating': average,
+        'review_count': total,
+        'reviews': _build_review_list(rows),
     }), 200
 
 
@@ -136,21 +148,20 @@ def seller_profile(seller_id):
     if not seller:
         return 'Not found', 404
 
-    rows = db.execute(
-        'SELECT r.rating, r.comment, r.created_at, u.display_name AS reviewer_name '
-        'FROM reviews r '
-        'JOIN users u ON u.id = r.reviewer_id '
-        'WHERE r.reviewee_id = ? '
-        'ORDER BY r.created_at DESC',
-        (seller_id,),
-    ).fetchall()
-    reviews = [dict(r) for r in rows]
+    # Reuse the same query + filter logic as the US-09 API (DRY). A page should
+    # not 400 on a stray query string, so invalid params fall back to defaults.
+    sort, rating, err = parse_review_filters(request.args)
+    if err:
+        sort, rating = 'newest', None
+    average, total = _rating_summary(db, seller_id)
+    rows = _fetch_reviews(db, seller_id, sort, rating)
 
     return render_template(
         'reviews/seller_profile.html',
         seller=dict(seller),
-        reviews=reviews,
-        average_rating=calculate_average_rating(reviews),
+        reviews=[dict(r) for r in rows],
+        average_rating=average,
+        review_count=total,
     )
 
 

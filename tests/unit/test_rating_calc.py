@@ -30,6 +30,12 @@ def test_us10_ac2_half_up_rounding_4_3_5():
     assert calculate_average_rating(_r(4, 3, 5)) == 4.0
 
 
+def test_us09_rounding_boundary_half_up():
+    """Wiki boundary cases: [5,4] → 4.5 and [5,4,4] → 4.3 (half-up, 1 dp)."""
+    assert calculate_average_rating(_r(5, 4)) == 4.5
+    assert calculate_average_rating(_r(5, 4, 4)) == 4.3
+
+
 def test_rating_calc_midpoint_rounds_up():
     """Decimal half-up: 2.25 → 2.3 (not 2.2 from banker's rounding)."""
     # 9 reviews of rating 2, 1 review of rating 5 → total 23, avg 2.3

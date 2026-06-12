@@ -132,3 +132,34 @@ def test_us09_ac5_all_roles_included(auth_client, app):
     # Buyer 1 was reviewed with rating 2 (by seller acting as reviewer)
     resp2 = auth_client.get('/api/users/1/reviews')
     assert resp2.get_json()['average_rating'] == 2.0
+
+
+# ---------------------------------------------------------------------------
+# AC3: average + count are recomputed on every read (refresh after new review)
+# ---------------------------------------------------------------------------
+
+def test_us09_ac3_average_refreshes_after_new_review(auth_client, app):
+    """AC3: figures are recomputed on each read, so they refresh once another
+    review exists for the seller (no stale/cached average)."""
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        seed_user(db, 1, 'Buyer')
+        seed_user(db, 2, 'Seller')
+        seed_transaction(db, 1, buyer_id=1, seller_id=2)
+        seed_review(db, 1, reviewer_id=1, reviewee_id=2, rating=4)
+
+    first = auth_client.get('/api/users/2/reviews').get_json()
+    assert first['review_count'] == 1
+    assert first['average_rating'] == 4.0
+
+    # A second review appears → re-reading reflects it.
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        seed_transaction(db, 2, buyer_id=1, seller_id=2)
+        seed_review(db, 2, reviewer_id=1, reviewee_id=2, rating=2)
+
+    second = auth_client.get('/api/users/2/reviews').get_json()
+    assert second['review_count'] == 2
+    assert second['average_rating'] == 3.0

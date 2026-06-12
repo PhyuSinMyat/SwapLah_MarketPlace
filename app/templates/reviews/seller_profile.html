@@ -35,7 +35,7 @@
         {% if average_rating is not none %}
           <span class="display-6 fw-bold">{{ "%.1f"|format(average_rating) }}</span>
           <span class="text-muted ms-2">/ 5.0</span>
-          <span class="ms-3 text-muted">{{ reviews|length }} review{% if reviews|length != 1 %}s{% endif %}</span>
+          <span class="ms-3 text-muted">{{ review_count }} review{% if review_count != 1 %}s{% endif %}</span>
         {% else %}
           {# US-10 AC3: no reviews #}
           <p class="mb-0 text-muted">No reviews yet.</p>
@@ -44,8 +44,9 @@
       </div>
     </div>
 
-    {# ── US-20: Sort + Filter controls ── #}
-    {% if reviews %}
+    {# ── US-20: Sort + Filter controls (shown whenever the seller has reviews,
+       so a zero-match filter can still be cleared) ── #}
+    {% if review_count %}
     <form method="get" class="row g-2 mb-4">
       <div class="col-auto">
         <select name="sort" class="form-select form-select-sm" onchange="this.form.submit()">
@@ -94,8 +95,11 @@
           </div>
         </div>
       {% endfor %}
+    {% elif review_count %}
+      {# Seller has reviews, but none match the active sort/rating filter (US-20) #}
+      <p class="text-muted">No reviews match the selected filter.</p>
     {% else %}
-      {# US-10 AC3 #}
+      {# US-10 AC3 — seller has no reviews at all #}
       <p class="text-muted">No reviews yet.</p>
     {% endif %}
 
