@@ -35,10 +35,14 @@ def _create_stub_tables(db):
     """
     db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            email         TEXT    UNIQUE NOT NULL,
-            display_name  TEXT    NOT NULL,
-            password_hash TEXT    NOT NULL
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id      TEXT    UNIQUE NOT NULL,
+            first_name      TEXT    NOT NULL,
+            last_name       TEXT    NOT NULL,
+            display_name    TEXT    NOT NULL,
+            email           TEXT    UNIQUE NOT NULL,
+            contact_number  TEXT    NOT NULL,
+            password_hash   TEXT    NOT NULL
         );
         CREATE TABLE IF NOT EXISTS transactions (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
