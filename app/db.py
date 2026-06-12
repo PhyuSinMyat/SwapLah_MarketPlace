@@ -28,10 +28,12 @@ def close_db(e=None):  # pylint: disable=unused-argument
 
 
 def _create_stub_tables(db):
-    """Stub schemas for teammates' tables — update once their code is read.
+    """Merged schemas from all team members.
 
-    Bhargavi owns users; Phyu owns transactions. Read their files before
-    running against the shared DB — column names may differ.
+    - users: Bhargavi's auth table (THEIRS)
+    - listings: Combined from Shafiya's listings (see _create_listings_table below - theirs is more complete)
+    - offers: Phyu's offers table (OURS)
+    - transactions: Phyu's transactions table (OURS) + reviews integration
     """
     db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
@@ -44,13 +46,49 @@ def _create_stub_tables(db):
             contact_number  TEXT    NOT NULL,
             password_hash   TEXT    NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS transactions (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            listing_id INTEGER NOT NULL,
-            buyer_id   INTEGER NOT NULL REFERENCES users(id),
-            seller_id  INTEGER NOT NULL REFERENCES users(id),
-            status     TEXT    NOT NULL DEFAULT 'PENDING'
+
+        CREATE TABLE IF NOT EXISTS offers (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id      INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            offer_type      TEXT NOT NULL CHECK(offer_type IN ('price', 'swap')),
+            price_offer     REAL,
+            swap_listing_id INTEGER,
+            status          TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(status IN ('pending', 'accepted', 'rejected')),
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id),
+            FOREIGN KEY (swap_listing_id) REFERENCES listings(id)
         );
+
+        CREATE TABLE IF NOT EXISTS transactions (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            offer_id        INTEGER,
+            listing_id      INTEGER NOT NULL,
+            seller_id       INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            transaction_type TEXT,
+            amount          REAL,
+            status          TEXT NOT NULL DEFAULT 'PENDING',
+            transaction_date TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (offer_id) REFERENCES offers(id),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (seller_id) REFERENCES users(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_offers_listing
+            ON offers(listing_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_buyer
+            ON offers(buyer_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_status
+            ON offers(status);
+        CREATE INDEX IF NOT EXISTS idx_transactions_seller
+            ON transactions(seller_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_buyer
+            ON transactions(buyer_id);
     """)
 
 

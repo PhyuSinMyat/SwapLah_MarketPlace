@@ -1,0 +1,91 @@
+"""Validation functions for offers.
+
+Pure validation functions that return (is_valid, error_message) tuples.
+Used by routes.py to validate offer submissions.
+"""
+
+
+def validate_price_offer(price_offer):
+    """Validate price offer amount.
+
+    Args:
+        price_offer: Price value to validate (can be int, float, or string)
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if price_offer is None:
+        return False, "Price offer is required for price offers"
+
+    try:
+        price = float(price_offer)
+    except (ValueError, TypeError):
+        return False, "Price offer must be a valid number"
+
+    if price < 0:
+        return False, "Price offer cannot be negative"
+
+    if price == 0:
+        return False, "Price offer must be greater than zero"
+
+    return True, None
+
+
+def validate_swap_listing_id(swap_listing_id, buyer_active_listings):
+    """Validate swap listing ID is owned by buyer.
+
+    Args:
+        swap_listing_id: Listing ID to validate
+        buyer_active_listings: List of buyer's active listing IDs
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if swap_listing_id is None:
+        return False, "Swap listing ID is required for swap offers"
+
+    try:
+        swap_id = int(swap_listing_id)
+    except (ValueError, TypeError):
+        return False, "Swap listing ID must be a valid integer"
+
+    if swap_id not in buyer_active_listings:
+        return False, "You can only offer items from your own listings"
+
+    return True, None
+
+
+def validate_offer_ownership(listing_seller_id, buyer_id):
+    """Validate buyer is not the listing owner.
+
+    Args:
+        listing_seller_id: ID of listing owner
+        buyer_id: ID of buyer making offer
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if listing_seller_id == buyer_id:
+        return False, "You cannot make an offer on your own listing"
+
+    return True, None
+
+
+def validate_offer_type(offer_type):
+    """Validate offer type is 'price' or 'swap'.
+
+    Args:
+        offer_type: Offer type string to validate
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if not offer_type:
+        return False, "Offer type is required"
+
+    offer_type_clean = str(offer_type).strip().lower()
+
+    if offer_type_clean not in ['price', 'swap']:
+        return False, "Offer type must be 'price' or 'swap'"
+
+    return True, None

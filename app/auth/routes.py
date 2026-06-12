@@ -164,3 +164,35 @@ def profile(user_id=None):
         'email': user['email'],
         'contact_number': user['contact_number'],
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# Helper functions for other modules (offers, etc.)
+# ---------------------------------------------------------------------------
+
+def require_auth(func):
+    """Decorator to require authentication via session.
+
+    Used by offers and other modules that need authentication.
+    """
+    from functools import wraps
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        if 'user_id' not in session:
+            return jsonify({'error': 'Authentication required'}), 401
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+def get_current_user_id():
+    """Get current user ID from session.
+
+    Returns:
+        int: User ID from session
+
+    Raises:
+        Returns None if not authenticated
+    """
+    return session.get('user_id')
