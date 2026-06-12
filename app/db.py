@@ -132,12 +132,51 @@ def _create_listings_table(db):
     """)
 
 
+def _migrate_admin_columns(db):
+    """Add the Admin epic's columns to the users table (US-08).
+
+    Bhargavi's users table predates the Admin epic, so `is_admin` and
+    `account_status` are added here. ALTER ... ADD COLUMN with a constant
+    default is safe and fills existing rows (is_admin=0, status='active').
+    Idempotent: only adds a column that is missing.
+    """
+    existing = {row['name'] for row in db.execute('PRAGMA table_info(users)').fetchall()}
+    if 'is_admin' not in existing:
+        db.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+    if 'account_status' not in existing:
+        db.execute(
+            "ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'"
+        )
+
+
+def _create_reports_table(db):
+    """Reports against a listing (US-05 Admin Review Reports).
+
+    status is 'PENDING' or 'RESOLVED'. A report references Shafiya's listings
+    and Bhargavi's users. US-05 'remove' sets listings.status='removed' (which
+    the public listings query hides) and resolves the report.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS reports (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id   INTEGER NOT NULL REFERENCES listings(id),
+            reporter_id  INTEGER NOT NULL REFERENCES users(id),
+            reason       TEXT    NOT NULL,
+            description  TEXT    NOT NULL,
+            status       TEXT    NOT NULL DEFAULT 'PENDING',
+            submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 def init_db():
     """Create all tables (idempotent — uses IF NOT EXISTS)."""
     db = get_db()
     _create_stub_tables(db)
     _create_reviews_table(db)
     _create_listings_table(db)
+    _migrate_admin_columns(db)
+    _create_reports_table(db)
     db.commit()
 
 
