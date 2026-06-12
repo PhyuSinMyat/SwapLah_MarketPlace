@@ -1,0 +1,86 @@
+"""Database connection helpers and schema initialization.
+
+Only MY table (reviews) is defined here. Stubs for teammates' tables
+are provided so this standalone skeleton can run locally. Replace the
+stub CREATE TABLE statements with the real schema once you pull the repo
+and read Bhargavi's + Phyu's migration files.
+"""
+import sqlite3
+import click
+from flask import current_app, g
+
+
+def get_db():
+    """Return (or create) a per-request DB connection."""
+    if 'db' not in g:
+        db_path = current_app.config['DATABASE']
+        is_uri = db_path.startswith('file:')
+        g.db = sqlite3.connect(db_path, uri=is_uri)
+        g.db.row_factory = sqlite3.Row
+    return g.db
+
+
+def close_db(e=None):  # pylint: disable=unused-argument
+    """Close the per-request DB connection (registered as teardown_appcontext)."""
+    db = g.pop('db', None)
+    if db is not None:
+        db.close()
+
+
+def _create_stub_tables(db):
+    """Stub schemas for teammates' tables — update once their code is read.
+
+    Bhargavi owns users; Phyu owns transactions. Read their files before
+    running against the shared DB — column names may differ.
+    """
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            email         TEXT    UNIQUE NOT NULL,
+            display_name  TEXT    NOT NULL,
+            password_hash TEXT    NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS transactions (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id INTEGER NOT NULL,
+            buyer_id   INTEGER NOT NULL REFERENCES users(id),
+            seller_id  INTEGER NOT NULL REFERENCES users(id),
+            status     TEXT    NOT NULL DEFAULT 'PENDING'
+        );
+    """)
+
+
+def _create_reviews_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id INTEGER NOT NULL REFERENCES transactions(id),
+            reviewer_id    INTEGER NOT NULL REFERENCES users(id),
+            reviewee_id    INTEGER NOT NULL REFERENCES users(id),
+            rating         INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+            comment        TEXT,
+            created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(transaction_id, reviewer_id)
+        )
+    """)
+
+
+def init_db():
+    """Create all tables (idempotent — uses IF NOT EXISTS)."""
+    db = get_db()
+    _create_stub_tables(db)
+    _create_reviews_table(db)
+    db.commit()
+
+
+def init_app(app):
+    """Register DB teardown and CLI command with the app."""
+    app.teardown_appcontext(close_db)
+    app.cli.add_command(_init_db_command)
+
+
+@click.command('init-db')
+def _init_db_command():
+    """CLI: flask init-db"""
+    init_db()
+    click.echo('Database initialised.')

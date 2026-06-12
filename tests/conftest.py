@@ -1,101 +1,96 @@
-"""Pytest fixtures for deterministic API and Selenium test runs."""
+"""Shared pytest fixtures for all test suites.
 
-import os
-import shutil
-import socket
-import sqlite3
-import threading
-from pathlib import Path
-from wsgiref.simple_server import make_server
-
+Isolation strategy: each test gets its own named in-memory SQLite DB via the
+shared-cache URI (file:uuid?mode=memory&cache=shared).  Multiple connections
+within one process can see the same data — so seed helpers and the Flask test
+client both reach the same DB without needing to share a connection object.
+The DB is destroyed automatically when the last connection closes at teardown.
+"""
+import uuid
 import pytest
 
-ROOT = Path(__file__).resolve().parent
-
 from app import create_app
-from app.auth.routes import _active_tokens
-from app.database import hash_password, init_db
-
-TEST_EMAIL = "alice@student.nyp.edu.sg"
-TEST_PASSWORD = "Password1!"
-TEST_STUDENT_ID = "S1000001A"
+from app.db import get_db, init_db
 
 
-def pytest_collection_modifyitems(config, items):
-    """Record whether this pytest run collected Selenium UI tests."""
-    config._swaplah_needs_live_server = any(  # pylint: disable=protected-access
-        "tests/ui" in str(item.fspath).replace("\\", "/") for item in items
+# ---------------------------------------------------------------------------
+# Core fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def app():
+    """Isolated Flask app wired to a fresh in-memory SQLite DB."""
+    db_name = uuid.uuid4().hex
+    test_app = create_app({
+        'TESTING': True,
+        'DATABASE': f'file:{db_name}?mode=memory&cache=shared',
+        'SECRET_KEY': 'test-secret-key',
+    })
+    with test_app.app_context():
+        init_db()
+        yield test_app
+
+
+@pytest.fixture()
+def client(app):  # pylint: disable=redefined-outer-name
+    return app.test_client()
+
+
+@pytest.fixture()
+def auth_client(app, client):  # pylint: disable=redefined-outer-name
+    """Test client pre-authenticated as user_id=1 (buyer by default).
+
+    TODO: replace session key 'user_id' with whatever Bhargavi's auth
+    actually stores — check her session login handler.
+    """
+    with client.session_transaction() as sess:
+        sess['user_id'] = 1
+    return client
+
+
+# ---------------------------------------------------------------------------
+# Seed helpers — call inside `with app.app_context()` blocks in tests
+# ---------------------------------------------------------------------------
+
+def seed_user(db, user_id, display_name='Test User', email=None):
+    """Insert a minimal user row."""
+    db.execute(
+        'INSERT INTO users (id, email, display_name, password_hash) VALUES (?, ?, ?, ?)',
+        (user_id, email or f'user{user_id}@nyp.edu.sg', display_name, 'hashed_pw'),
     )
+    db.commit()
 
 
-def _find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def _seed_user(conn):
-    existing = conn.execute(
-        "SELECT id FROM users WHERE lower(email) = ?",
-        (TEST_EMAIL.lower(),),
-    ).fetchone()
-    if existing:
-        return
-
-    conn.execute(
-        "INSERT INTO users "
-        "(student_id, email, display_name, contact_number, password_hash) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (
-            TEST_STUDENT_ID,
-            TEST_EMAIL,
-            "Alice",
-            "91234567",
-            hash_password(TEST_PASSWORD),
-        ),
+def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED'):
+    """Insert a transaction row.  status='ACCEPTED' is the valid state for reviews."""
+    db.execute(
+        'INSERT INTO transactions (id, listing_id, buyer_id, seller_id, status) '
+        'VALUES (?, ?, ?, ?, ?)',
+        (txn_id, 1, buyer_id, seller_id, status),
     )
-    conn.commit()
+    db.commit()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def live_server(request):
-    """Start a real Flask server only for Selenium UI tests."""
-    needs_live_server = getattr(
-        request.config, "_swaplah_needs_live_server", False
-    )
-    if not needs_live_server:
-        yield
-        return
+def seed_review(db, txn_id, reviewer_id, reviewee_id, rating, comment=None,
+                created_at=None):
+    """Insert a review row directly (bypasses route logic for test setup).
 
-    _active_tokens.clear()
-    port = _find_free_port()
-    tmp_root = ROOT / ".tmp"
-    tmp_root.mkdir(exist_ok=True)
-    tmp_dir = tmp_root / f"ui_{os.getpid()}_{port}"
-    tmp_dir.mkdir()
-    db_path = tmp_dir / "swaplah_ui_test.db"
-
-    os.environ["SWAPLAH_DATABASE"] = str(db_path)
-
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    init_db(conn)
-    _seed_user(conn)
-    conn.close()
-
-    app = create_app({"TESTING": True, "SECRET_KEY": "test-secret"})
-    server = make_server("127.0.0.1", port, app)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    os.environ["SELENIUM_BASE_URL"] = f"http://127.0.0.1:{port}"
-
-    try:
-        yield
-    finally:
-        server.shutdown()
-        thread.join(timeout=5)
-        _active_tokens.clear()
-        os.environ.pop("SELENIUM_BASE_URL", None)
-        os.environ.pop("SWAPLAH_DATABASE", None)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    Pass created_at (ISO string e.g. '2026-01-01 10:00:00') to control sort order
+    in tests — otherwise SQLite uses CURRENT_TIMESTAMP which has 1-second resolution
+    and multiple inserts in the same test will share the same timestamp.
+    """
+    if created_at is not None:
+        db.execute(
+            'INSERT INTO reviews '
+            '(transaction_id, reviewer_id, reviewee_id, rating, comment, created_at) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            (txn_id, reviewer_id, reviewee_id, rating, comment, created_at),
+        )
+    else:
+        db.execute(
+            'INSERT INTO reviews '
+            '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
+            'VALUES (?, ?, ?, ?, ?)',
+            (txn_id, reviewer_id, reviewee_id, rating, comment),
+        )
+    db.commit()

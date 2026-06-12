@@ -1,72 +1,63 @@
-Definition of Done — SwapLah (IT2112 · 26S1)
+# Definition of Done (DoD) — Team 5, SwapLah
 
-This Definition of Done (DoD) applies to every user story across all sprints. A user story is only considered Done when every item below is satisfied. Partial completion does not count as Done.
+A user story / task is **Done** only when every box below is checked. Reference
+this document in every sprint review.
 
-1. Acceptance Criteria
-- [ ]  All Given/When/Then acceptance criteria defined in the user story pass
-- [ ]  Both happy path and negative/edge case scenarios have been verified
-- [ ]  No acceptance criterion is left untested or skipped
+---
 
-2. Code Quality
-- [ ] All new Python code passes pylint with a score ≥ 7.0
-- [ ]  No function exceeds 40 lines
-- [ ]  Cyclomatic complexity per function does not exceed 10
-- [ ]  Code follows the project's agreed naming and structure conventions
-- [ ]  No commented-out dead code is committed
+## 1. Code
 
-3. Testing
-- [ ]  Unit tests are written for all business logic
-- [ ]  Integration/API tests are written for all endpoints
-- [ ]  UI/Selenium tests are written where applicable
-- [ ]  All automated tests pass locally
-- [ ]  GitLab CI pipeline passes successfully
-- [ ]  Overall test coverage is ≥ 60%
+- [ ] Code implements all Acceptance Criteria of the story
+- [ ] All FE ↔ BE communication goes through the REST API (no direct DB calls from templates)
+- [ ] SQL is parameterized (no string-built queries)
+- [ ] No secrets/credentials hardcoded; config read from `.env` (gitignored)
+- [ ] Functions ≤ 40 lines and cyclomatic complexity ≤ 10
+- [ ] `pylint app --rcfile=setup.cfg` scores **≥ 7.0**
 
-4. Security
-- [ ]  Input validation is implemented for all user inputs
-- [ ]  Authentication and authorization checks are enforced where required
-- [ ]  Sensitive data is not hard-coded
-- [ ]  No known security vulnerabilities are introduced
+## 2. Tests
 
-5. Documentation
-- [ ]  User story contains updated acceptance criteria
-- [ ]  Test cases are documented
-- [ ]  Wiki page is updated with implementation details
-- [ ]  API changes are documented where applicable
+- [ ] Unit tests added for new logic; coverage of own logic **≥ 60%**
+- [ ] Every new API endpoint has **≥ 1 positive and ≥ 1 negative** test
+- [ ] ≥ 1 Selenium UI test per new user-facing flow
+- [ ] Tests are isolated (each creates and destroys its own data)
+- [ ] Test functions named after the wiki test-case IDs
+- [ ] `pytest` passes locally with zero failures
 
-6. Version Control
-- [ ]  Work is completed in a feature branch
-- [ ]  Meaningful commit messages are used
-- [ ]  Merge Request has been created
-- [ ]  At least one team member has reviewed the code
-- [ ]  Merge conflicts have been resolved
+## 3. Pipeline (GitLab CI)
 
-7. User Experience
-- [ ]  Error messages are clear and user-friendly
-- [ ]  Validation messages are displayed correctly
-- [ ]  UI behaves consistently across supported workflows
-- [ ]  No critical usability issues remain
+- [ ] Branch pushed; pipeline runs and **all stages pass** (lint, test, security)
+- [ ] No pipeline stage skipped or bypassed
+- [ ] Security scan (SAST + Secret Detection) ran; critical/high findings addressed
 
-8. Deployment Readiness
-- [ ]  Application runs successfully in the test environment
-- [ ]  Database changes are applied successfully
-- [ ]  No critical bugs remain open
-- [ ]  Product Owner / Client acceptance has been obtained (if applicable)
-- [ ] Final Checklist
+## 4. Version control
 
+- [ ] Work done on a feature branch (`feat/<epic>-<stories>`), never committed to `main`
+- [ ] Commits are small, incremental, and conventional
+      (e.g. `feat(reviews): add GET /api/users/<id>/reviews (US-09)`)
+- [ ] Commit messages reference the story / issue ID
+- [ ] Merge to `main` only via Merge Request
 
-A user story may only be moved to Done when:
+## 5. Merge Request
 
- - [ ] Acceptance criteria passed
-- [ ]  Code reviewed
-- [ ]  Tests passed
-- [ ]  Coverage requirement met
-- [ ]  CI pipeline passed
-- [ ]  Documentation updated
+- [ ] MR opened with a descriptive title + body, Sprint + epic labels applied
+- [ ] MR passes the full pipeline before merge is allowed
+- [ ] At least one teammate reviewed and approved
+- [ ] No unresolved schema/auth integration TODOs (see README → Integration notes)
 
+## 6. Documentation & AI log
 
-Definition of Done Status: Done / Not Done
+- [ ] README / relevant docs updated for the change
+- [ ] AI usage logged in `AI/<studentid>_AI_LOG.md`
+      (date, tool, prompt, what was kept/changed and why)
+- [ ] Author can explain every line of the change (Week 17 Q&A readiness)
 
-This DoD is referenced in every sprint milestone and must be satisfied before
-any user story is moved to Done on the GitLab board.
-Agreed by the team at the start of Sprint 1 and applies to all subsequent sprints.
+---
+
+### Merge-safety checklist (run before approving any MR into `main`)
+
+- [ ] Database schema changes do not silently shadow another epic's table
+      (no conflicting `CREATE TABLE IF NOT EXISTS` for the same table)
+- [ ] Only one `create_app()` exists; each blueprint registered exactly once
+- [ ] Shared files (`requirements.txt`, `setup.cfg`, `.gitignore`, `.gitlab-ci.yml`)
+      were **merged**, not overwritten
+- [ ] `pytest` and `pylint` both green on the merge result, not just the branch

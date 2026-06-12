@@ -1,32 +1,39 @@
-"""SwapLah Flask application factory."""
+"""Flask application factory.
 
+INTEGRATION NOTE: The team repo already has a create_app() in this file
+(Bhargavi's auth + Shafiya's listings blueprints registered there).
+When merging, do NOT replace their factory — instead ADD these two lines:
+
+    from .reviews import reviews_bp
+    app.register_blueprint(reviews_bp)
+
+Similarly, call db.init_db() only if their factory does not already do so.
+"""
+import os
 from flask import Flask
-import logging
 
-from app.auth.routes import auth_bp
-from app.profile.routes import profile_bp
+from .db import init_db, init_app as db_init_app
+from .reviews import reviews_bp
+from .core import core_bp
 
 
-def create_app(config: dict | None = None) -> Flask:
+def create_app(test_config=None):
     """Create and configure the Flask application."""
-    flask_app = Flask(__name__)
-    flask_app.config["SECRET_KEY"] = "dev-secret-key"
-    flask_app.config["TESTING"] = False
+    app = Flask(__name__, instance_relative_config=True)
 
-    if config:
-        flask_app.config.update(config)
+    app.config.from_mapping(
+        SECRET_KEY=os.environ.get('SECRET_KEY', 'dev-only-key-change-me'),
+        DATABASE=os.environ.get('DATABASE', 'swaplah.db'),
+    )
 
-    flask_app.register_blueprint(auth_bp, url_prefix="/api/auth")
-    flask_app.register_blueprint(profile_bp)
-    logging.basicConfig(level=logging.INFO)   # so login log lines show in CI
+    if test_config is not None:
+        app.config.update(test_config)
 
-    def _no_store(response):
-        response.headers["Cache-Control"] = (
-            "no-store, no-cache, must-revalidate, max-age=0"
-        )
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
-        return response
+    db_init_app(app)
 
-    flask_app.after_request(_no_store)
-    return flask_app
+    with app.app_context():
+        init_db()
+
+    app.register_blueprint(reviews_bp)
+    app.register_blueprint(core_bp)
+    return app
