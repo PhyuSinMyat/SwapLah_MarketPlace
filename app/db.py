@@ -69,11 +69,37 @@ def _create_reviews_table(db):
     """)
 
 
+def _create_listings_table(db):
+    """Schema for the Listings epic (US-06 Create, US-07 Edit).
+
+    Owned by Shafiya. `seller_id` references users(id) (Bhargavi's auth table).
+    `updated_at` is bumped explicitly on edit (US-07/AC2) — SQLite does not
+    auto-update it. `image` is NOT NULL because every listing must carry an
+    image per US-06/AC1.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS listings (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            seller_id   INTEGER NOT NULL REFERENCES users(id),
+            title       TEXT    NOT NULL,
+            description TEXT    NOT NULL,
+            price       REAL    NOT NULL,
+            category    TEXT    NOT NULL,
+            condition   TEXT    NOT NULL,
+            image       TEXT    NOT NULL,
+            status      TEXT    NOT NULL DEFAULT 'active',
+            created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 def init_db():
     """Create all tables (idempotent — uses IF NOT EXISTS)."""
     db = get_db()
     _create_stub_tables(db)
     _create_reviews_table(db)
+    _create_listings_table(db)
     db.commit()
 
 
