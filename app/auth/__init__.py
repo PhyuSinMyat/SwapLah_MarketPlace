@@ -1,5 +1,5 @@
-"""Auth module stubs for offers feature.
+from flask import Blueprint
 
-Minimal auth stubs to enable @require_auth decorator.
-Replace with full auth implementation when available.
-"""
+auth_bp = Blueprint('auth', __name__)
+
+from . import routes  # noqa: F401, E402

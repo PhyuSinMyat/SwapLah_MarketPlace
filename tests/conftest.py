@@ -52,13 +52,24 @@ def auth_client(app, client):  # pylint: disable=redefined-outer-name
 # Seed helpers — call inside `with app.app_context()` blocks in tests
 # ---------------------------------------------------------------------------
 
-def seed_user(db, user_id, display_name='Test User', email=None, student_id=None):
+def seed_user(db, user_id, display_name='Test User', email=None,
+              student_id=None, first_name='Test', last_name='User',
+              contact_number='91234567'):
     """Insert a minimal user row."""
     db.execute(
-        'INSERT INTO users (id, student_id, email, display_name, password_hash) '
-        'VALUES (?, ?, ?, ?, ?)',
-        (user_id, student_id or f'S100000{user_id}A',
-         email or f'user{user_id}@nyp.edu.sg', display_name, 'hashed_pw'),
+        'INSERT INTO users '
+        '(id, student_id, first_name, last_name, display_name, email, contact_number, password_hash) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        (
+            user_id,
+            student_id or f'S{user_id:07d}A',
+            first_name,
+            last_name,
+            display_name,
+            email or f'user{user_id}@mymail.nyp.edu.sg',
+            contact_number,
+            'hashed_pw',
+        ),
     )
     db.commit()
 
@@ -69,6 +80,27 @@ def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED'):
         'INSERT INTO transactions (id, listing_id, buyer_id, seller_id, status) '
         'VALUES (?, ?, ?, ?, ?)',
         (txn_id, 1, buyer_id, seller_id, status),
+    )
+    db.commit()
+
+
+def seed_listing(db, listing_id, seller_id, title='Test Item',
+                 description='A gently used test item', price=10.0,
+                 category='Textbooks', condition='Good', image='item.jpg',
+                 status='active', timestamp='2020-01-01 00:00:00'):
+    """Insert a listing row directly (bypasses route logic for test setup).
+
+    *timestamp* seeds both created_at and updated_at to a fixed time in the
+    past so US-07/AC2 can assert that an edit bumps updated_at to a newer value
+    (CURRENT_TIMESTAMP only has 1-second resolution).
+    """
+    db.execute(
+        'INSERT INTO listings '
+        '(id, seller_id, title, description, price, category, condition, '
+        'image, status, created_at, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (listing_id, seller_id, title, description, price, category, condition,
+         image, status, timestamp, timestamp),
     )
     db.commit()
 

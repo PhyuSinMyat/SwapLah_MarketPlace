@@ -9,16 +9,15 @@ Total: 21 acceptance criteria
 
 import pytest
 from app.db import get_db
-from app.auth.routes import _active_tokens
+from tests.conftest import seed_user
 
 
 @pytest.fixture
-def auth_token(app):
-    """Create authentication token for testing."""
-    token = "test-token-123"
-    _active_tokens[token] = 1  # User ID 1
-    yield token
-    _active_tokens.clear()
+def auth_client(app, client):
+    """Create authenticated client for testing."""
+    with client.session_transaction() as sess:
+        sess['user_id'] = 1  # User ID 1
+    return client
 
 
 @pytest.fixture
@@ -27,15 +26,11 @@ def seed_data(app):
     with app.app_context():
         db = get_db()
 
-        # Create users
-        db.execute(
-            "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-            "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-        )
-        db.execute(
-            "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-            "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-        )
+        # Create users using new schema
+        seed_user(db, 1, display_name='Buyer', email='buyer@mymail.nyp.edu.sg',
+                  first_name='Test', last_name='Buyer')
+        seed_user(db, 2, display_name='Seller', email='seller@mymail.nyp.edu.sg',
+                  first_name='Test', last_name='Seller')
 
         # Create listings
         db.execute(
@@ -53,17 +48,16 @@ def seed_data(app):
 class TestSubmitPriceOffer:
     """Test cases for US-02: Submit Price Offer."""
 
-    def test_ac1_valid_price_offer_returns_201(self, client, auth_token, seed_data):
+    def test_ac1_valid_price_offer_returns_201(self, auth_client, seed_data):
         """AC1: Valid price offer creation returns 201."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 201
         data = response.get_json()
@@ -71,69 +65,65 @@ class TestSubmitPriceOffer:
         assert data['proposed_price'] == 45.00
         assert 'offer_id' in data
 
-    def test_ac2_own_listing_returns_403(self, client, auth_token, seed_data):
+    def test_ac2_own_listing_returns_403(self, auth_client, seed_data):
         """AC2: Cannot make offer on own listing (403)."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 2,  # Owned by user 1
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 403
         data = response.get_json()
         assert 'own listing' in data['error'].lower()
 
-    def test_ac3_negative_price_returns_400(self, client, auth_token, seed_data):
+    def test_ac3_negative_price_returns_400(self, auth_client, seed_data):
         """AC3: Negative price returns 400."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': -10.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
         data = response.get_json()
         assert 'negative' in data['error'].lower()
 
-    def test_ac3_zero_price_returns_400(self, client, auth_token, seed_data):
+    def test_ac3_zero_price_returns_400(self, auth_client, seed_data):
         """AC3: Zero price returns 400."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': 0
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
         data = response.get_json()
         assert 'greater than zero' in data['error'].lower()
 
-    def test_ac4_nonexistent_listing_returns_404(self, client, auth_token, seed_data):
+    def test_ac4_nonexistent_listing_returns_404(self, auth_client, seed_data):
         """AC4: Non-existent listing returns 404."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 999,
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 404
 
-    def test_ac5_deleted_listing_returns_404(self, client, auth_token, app):
+    def test_ac5_deleted_listing_returns_404(self, auth_client, app):
         """AC5: Soft-deleted listing returns 404."""
         with app.app_context():
             db = get_db()
@@ -153,48 +143,45 @@ class TestSubmitPriceOffer:
             )
             db.commit()
 
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 404
 
-    def test_ac6_missing_listing_id_returns_400(self, client, auth_token, seed_data):
+    def test_ac6_missing_listing_id_returns_400(self, auth_client, seed_data):
         """AC6: Missing listing_id returns 400."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
 
-    def test_ac7_invalid_offer_type_returns_400(self, client, auth_token, seed_data):
+    def test_ac7_invalid_offer_type_returns_400(self, auth_client, seed_data):
         """AC7: Invalid offer type returns 400."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'trade',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
         data = response.get_json()
         assert 'price' in data['error'].lower() and 'swap' in data['error'].lower()
 
-    def test_ac8_listing_with_accepted_offer_returns_409(self, client, auth_token, app):
+    def test_ac8_listing_with_accepted_offer_returns_409(self, auth_client, app):
         """AC8: Listing with accepted offer returns 409."""
         with app.app_context():
             db = get_db()
@@ -218,15 +205,14 @@ class TestSubmitPriceOffer:
             )
             db.commit()
 
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': 45.00
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 409
 
@@ -243,17 +229,16 @@ class TestSubmitPriceOffer:
 
         assert response.status_code == 401
 
-    def test_ac10_offer_stored_correctly(self, client, auth_token, app, seed_data):
+    def test_ac10_offer_stored_correctly(self, auth_client, app, seed_data):
         """AC10: Offer data stored accurately."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'price',
                 'proposed_price': 45.50
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 201
         offer_id = response.get_json()['offer_id']
@@ -276,24 +261,23 @@ class TestSubmitPriceOffer:
 class TestSubmitSwapOffer:
     """Test cases for US-03: Submit Swap Offer."""
 
-    def test_ac1_valid_swap_offer_returns_201(self, client, auth_token, seed_data):
+    def test_ac1_valid_swap_offer_returns_201(self, auth_client, seed_data):
         """AC1: Valid swap offer creation returns 201."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap',
                 'swap_listing_id': 2
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 201
         data = response.get_json()
         assert data['offer_type'] == 'swap'
         assert data['swap_listing_id'] == 2
 
-    def test_ac2_swap_not_owned_returns_403(self, client, auth_token, app):
+    def test_ac2_swap_not_owned_returns_403(self, auth_client, app):
         """AC2: Swap listing not owned by buyer returns 403."""
         with app.app_context():
             db = get_db()
@@ -315,19 +299,18 @@ class TestSubmitSwapOffer:
             )
             db.commit()
 
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap',
                 'swap_listing_id': 2  # Not owned by buyer (user 1)
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
 
-    def test_ac3_inactive_swap_listing_returns_400(self, client, auth_token, app):
+    def test_ac3_inactive_swap_listing_returns_400(self, auth_client, app):
         """AC3: Inactive swap listing returns 400."""
         with app.app_context():
             db = get_db()
@@ -350,19 +333,18 @@ class TestSubmitSwapOffer:
             )
             db.commit()
 
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap',
                 'swap_listing_id': 2
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
 
-    def test_ac4_no_active_listings_returns_400(self, client, auth_token, app):
+    def test_ac4_no_active_listings_returns_400(self, auth_client, app):
         """AC4: Buyer with no active listings returns 400."""
         with app.app_context():
             db = get_db()
@@ -381,35 +363,33 @@ class TestSubmitSwapOffer:
             )
             db.commit()
 
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap',
                 'swap_listing_id': 99
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
 
-    def test_ac7_missing_swap_listing_id_returns_400(self, client, auth_token, seed_data):
+    def test_ac7_missing_swap_listing_id_returns_400(self, auth_client, seed_data):
         """AC7: Missing swap_listing_id returns 400."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap'
                 # Missing swap_listing_id
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 400
 
-    def test_ac8_price_not_required_for_swap(self, client, auth_token, seed_data):
+    def test_ac8_price_not_required_for_swap(self, auth_client, seed_data):
         """AC8: Price not required for swap offers."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
@@ -417,22 +397,20 @@ class TestSubmitSwapOffer:
                 'swap_listing_id': 2
                 # No proposed_price
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 201
 
-    def test_ac11_swap_data_stored_correctly(self, client, auth_token, app, seed_data):
+    def test_ac11_swap_data_stored_correctly(self, auth_client, app, seed_data):
         """AC11: Swap offer data stored accurately."""
-        response = client.post(
+        response = auth_client.post(
             '/api/offers',
             json={
                 'listing_id': 1,
                 'offer_type': 'swap',
                 'swap_listing_id': 2
             },
-            headers={'Authorization': f'Bearer {auth_token}'}
-        )
+                    )
 
         assert response.status_code == 201
         offer_id = response.get_json()['offer_id']
