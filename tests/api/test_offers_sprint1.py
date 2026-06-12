@@ -9,7 +9,7 @@ Total: 21 acceptance criteria
 
 import pytest
 from app.db import get_db
-from tests.conftest import seed_user
+from tests.conftest import seed_user, seed_listing
 
 
 @pytest.fixture
@@ -32,17 +32,9 @@ def seed_data(app):
         seed_user(db, 2, display_name='Seller', email='seller@mymail.nyp.edu.sg',
                   first_name='Test', last_name='Seller')
 
-        # Create listings
-        db.execute(
-            "INSERT INTO listings (id, seller_id, title, description, category, "
-            "condition) VALUES (1, 2, 'Textbook', 'Calculus book', 'Books', 'Good')"
-        )
-        db.execute(
-            "INSERT INTO listings (id, seller_id, title, description, category, "
-            "condition) VALUES (2, 1, 'Calculator', 'Scientific calc', 'Electronics', 'New')"
-        )
-
-        db.commit()
+        # Create listings using seed_listing
+        seed_listing(db, 1, 2, 'Textbook', 'Calculus book', 50.0, 'Books', 'Good', 'book.jpg')
+        seed_listing(db, 2, 1, 'Calculator', 'Scientific calc', 30.0, 'Electronics', 'New', 'calc.jpg')
 
 
 class TestSubmitPriceOffer:
@@ -128,20 +120,10 @@ class TestSubmitPriceOffer:
         with app.app_context():
             db = get_db()
             # Create users
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-            )
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-            )
-            # Create deleted listing
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title, is_deleted) "
-                "VALUES (1, 2, 'Deleted Item', 1)"
-            )
-            db.commit()
+            seed_user(db, 1, display_name='Buyer', email='buyer@mymail.nyp.edu.sg')
+            seed_user(db, 2, display_name='Seller', email='seller@mymail.nyp.edu.sg')
+            # Create deleted listing (note: is_deleted doesn't exist in new schema, use status='inactive')
+            seed_listing(db, 1, 2, 'Deleted Item', 'Description', 10.0, 'Books', 'Good', 'img.jpg', status='inactive')
 
         response = auth_client.post(
             '/api/offers',
@@ -186,18 +168,10 @@ class TestSubmitPriceOffer:
         with app.app_context():
             db = get_db()
             # Create users
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-            )
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-            )
+            seed_user(db, 1, display_name='Buyer')
+            seed_user(db, 2, display_name='Seller')
             # Create listing
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title) VALUES (1, 2, 'Item')"
-            )
+            seed_listing(db, 1, 2, 'Item', 'Description', 10.0, 'Books', 'Good', 'img.jpg')
             # Create accepted offer
             db.execute(
                 "INSERT INTO offers (listing_id, buyer_id, offer_type, status) "
@@ -282,22 +256,11 @@ class TestSubmitSwapOffer:
         with app.app_context():
             db = get_db()
             # Create users
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-            )
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-            )
+            seed_user(db, 1, display_name='Buyer')
+            seed_user(db, 2, display_name='Seller')
             # Create listings (listing 1 owned by seller, listing 2 also owned by seller)
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title) VALUES (1, 2, 'Item1')"
-            )
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title) VALUES (2, 2, 'Item2')"
-            )
-            db.commit()
+            seed_listing(db, 1, 2, 'Item1', 'Description', 10.0, 'Books', 'Good', 'img.jpg')
+            seed_listing(db, 2, 2, 'Item2', 'Description', 10.0, 'Books', 'Good', 'img.jpg')
 
         response = auth_client.post(
             '/api/offers',
@@ -315,23 +278,11 @@ class TestSubmitSwapOffer:
         with app.app_context():
             db = get_db()
             # Create users
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-            )
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-            )
+            seed_user(db, 1, display_name='Buyer')
+            seed_user(db, 2, display_name='Seller')
             # Create listings
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title) VALUES (1, 2, 'Item1')"
-            )
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title, is_deleted) "
-                "VALUES (2, 1, 'Item2', 1)"  # Owned by buyer but deleted
-            )
-            db.commit()
+            seed_listing(db, 1, 2, 'Item1', 'Description', 10.0, 'Books', 'Good', 'img.jpg')
+            seed_listing(db, 2, 1, 'Item2', 'Description', 10.0, 'Books', 'Good', 'img.jpg', status='inactive')
 
         response = auth_client.post(
             '/api/offers',
@@ -349,19 +300,10 @@ class TestSubmitSwapOffer:
         with app.app_context():
             db = get_db()
             # Create users
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (1, 'S1000001A', 'buyer@nyp.edu.sg', 'Buyer', 'hash1')"
-            )
-            db.execute(
-                "INSERT INTO users (id, student_id, email, display_name, password_hash) "
-                "VALUES (2, 'S1000002A', 'seller@nyp.edu.sg', 'Seller', 'hash2')"
-            )
+            seed_user(db, 1, display_name='Buyer')
+            seed_user(db, 2, display_name='Seller')
             # Create only seller's listing
-            db.execute(
-                "INSERT INTO listings (id, seller_id, title) VALUES (1, 2, 'Item1')"
-            )
-            db.commit()
+            seed_listing(db, 1, 2, 'Item1', 'Description', 10.0, 'Books', 'Good', 'img.jpg')
 
         response = auth_client.post(
             '/api/offers',

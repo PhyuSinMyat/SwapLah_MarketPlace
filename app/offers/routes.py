@@ -25,11 +25,11 @@ def _validate_listing(listing_id, buyer_id, conn):
         - (None, (json_response, status_code)) if invalid
     """
     listing = conn.execute(
-        "SELECT id, seller_id, is_deleted FROM listings WHERE id = ?",
+        "SELECT id, seller_id, status FROM listings WHERE id = ?",
         (listing_id,)
     ).fetchone()
 
-    if not listing or listing["is_deleted"]:
+    if not listing or listing["status"] != 'active':
         return None, (jsonify({"error": "Listing not found"}), 404)
 
     is_valid, error = validate_offer_ownership(listing["seller_id"], buyer_id)
@@ -74,7 +74,7 @@ def _handle_price_offer(listing_id, buyer_id, price_offer, conn):
 def _get_buyer_listings(buyer_id, conn):
     """Get list of buyer's active listing IDs."""
     rows = conn.execute(
-        "SELECT id FROM listings WHERE seller_id = ? AND is_deleted = 0",
+        "SELECT id FROM listings WHERE seller_id = ? AND status = 'active'",
         (buyer_id,)
     ).fetchall()
     return [row["id"] for row in rows]
@@ -92,11 +92,11 @@ def _validate_swap_listing(swap_listing_id, buyer_id, buyer_listings, conn):
         return jsonify({"error": error}), 400
 
     swap_listing = conn.execute(
-        "SELECT is_deleted FROM listings WHERE id = ? AND seller_id = ?",
+        "SELECT status FROM listings WHERE id = ? AND seller_id = ?",
         (int(swap_listing_id), buyer_id)
     ).fetchone()
 
-    if not swap_listing or swap_listing["is_deleted"]:
+    if not swap_listing or swap_listing["status"] != 'active':
         return jsonify({
             "error": "The item you are offering is no longer active"
         }), 400
