@@ -19,6 +19,7 @@ from .core import core_bp
 from .offers import offers_bp
 from .auth import auth_bp
 from .admin import admin_bp
+from .reports import reports_bp
 
 
 def create_app(test_config=None):
@@ -45,4 +46,5 @@ def create_app(test_config=None):
     app.register_blueprint(offers_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(reports_bp)
     return app
