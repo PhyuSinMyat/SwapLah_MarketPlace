@@ -107,15 +107,20 @@ def validate_edit(data):
     if not provided:
         return 'At least one field must be provided to update'
 
+    # Check for blank fields
     for field in provided:
         if _is_blank(data.get(field)):
             return f'{field} cannot be blank'
 
-    if 'category' in data and (err := validate_category(data.get('category'))):
-        return err
-    if 'condition' in data and (err := validate_condition(data.get('condition'))):
-        return err
-    if 'price' in data and (err := normalize_price(data.get('price'))[1]):
-        return err
+    # Validate field-specific rules
+    validations = [
+        ('category', validate_category(data.get('category')) if 'category' in data else None),
+        ('condition', validate_condition(data.get('condition')) if 'condition' in data else None),
+        ('price', normalize_price(data.get('price'))[1] if 'price' in data else None),
+    ]
+
+    for _, error in validations:
+        if error:
+            return error
 
     return None

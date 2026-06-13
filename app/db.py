@@ -31,7 +31,7 @@ def _create_stub_tables(db):
     """Merged schemas from all team members.
 
     - users: Bhargavi's auth table (THEIRS)
-    - listings: Combined from Shafiya's listings (see _create_listings_table below - theirs is more complete)
+    - listings: Shafiya's listings (see _create_listings_table)
     - offers: Phyu's offers table (OURS)
     - transactions: Phyu's transactions table (OURS) + reviews integration
     """
