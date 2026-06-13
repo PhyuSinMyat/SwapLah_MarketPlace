@@ -17,7 +17,7 @@ from app.offers.validators import (
     validate_offer_type
 )
 
-offers_bp = Blueprint("offers", __name__)
+offers_bp = Blueprint("offers", __name__, url_prefix="/api")
 
 
 def _validate_listing(listing_id, buyer_id, conn):
