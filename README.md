@@ -1,105 +1,138 @@
-# SwapLah — Authentication Module (Sprint 3, Team 5)
+# SwapLah — Student Co-op Marketplace
 
-Authentication-focused implementation covering **US-05** (Profile Update) and
-**US-25** (Logout). All 36 tests pass with zero dependencies beyond Flask and
-Python's standard library.
+A web-based marketplace where NYP students buy, sell, and swap pre-owned items
+(textbooks, lab equipment, electronics). Built for IT2112 (26S1), Team 5.
+
+> **This repository** currently contains the foundational scaffold and the
+> **Reviews & Trust** epic (owned by Anson, 241368J). Teammates branch off `main`
+> to add their epics. See [Integration notes](#integration-notes) before merging.
 
 ---
 
-## Project Structure
+## Tech stack
+
+| Layer | Choice |
+|-------|--------|
+| Backend | Python 3.11 + Flask 3.0 |
+| Database | SQLite |
+| Frontend | HTML5 + Bootstrap 5 |
+| FE ↔ BE | REST API (JSON) |
+| Tests | pytest, pytest-cov, Selenium |
+| CI/CD | GitLab pipeline (lint → test → security) |
+
+---
+
+## Project structure
 
 ```
-swaplah/
-├── app/
-│   ├── __init__.py            # Flask app factory (create_app)
-│   ├── database.py            # sqlite3 helper — get_db, init_db, hash_password
-│   ├── auth/
-│   │   ├── __init__.py
-│   │   └── routes.py          # POST /api/auth/login
-│   │                          # POST /api/auth/logout  (US-25)
-│   │                          # GET  /api/auth/listings/new  (protected sample)
-│   │                          # GET  /api/auth/status
-│   └── profile/
-│       ├── __init__.py
-│       ├── validators.py      # Pure validation helpers (unit-tested)
-│       └── routes.py          # GET  /profile
-│                              # PUT  /api/profile/<user_id>  (US-05)
+.
+├── app/                      Application code
+│   ├── __init__.py           Flask app factory (registers blueprints)
+│   ├── core.py               Shared routes — GET /api/health
+│   ├── db.py                 DB connection helpers + schema init
+│   ├── reviews/              Reviews & Trust epic (US-09/10/19/20)
+│   │   ├── routes.py
+│   │   └── utils.py
+│   └── templates/reviews/    Jinja2 templates
 ├── tests/
-│   ├── base.py                # SwapLahTestCase — shared setUp/tearDown
-│   ├── unit/
-│   │   └── test_validators.py # 17 unit tests (TC-PRF-005–009 + coverage)
-│   ├── api/
-│   │   ├── test_profile.py    # 11 integration tests (TC-PRF-001–011)
-│   │   └── test_logout.py     # 8 integration tests (TC-LGT-001–004 + regression)
-│   └── ui/
-│       └── test_logout.py     # 2 Selenium tests (TC-LGT-005–006, skipped w/o ChromeDriver)
-├── wsgi.py                    # Flask entry point
+│   ├── unit/                 Pure-logic unit tests
+│   ├── api/                  Endpoint tests (positive + negative)
+│   └── ui/                   Selenium UI tests
+├── AI/                       AI usage logs (assignment requirement)
+├── seed_dev.py               Local dev data seeder
+├── run.py                    Dev server entry point
 ├── requirements.txt
-├── setup.cfg                  # pytest + coverage config
-├── .pylintrc                  # pylint threshold (>=7.0)
-└── .gitlab-ci.yml             # validate → test → ui-test pipeline
+├── setup.cfg                 pylint + pytest + coverage config
+├── .gitlab-ci.yml            CI/CD pipeline
+└── .env.example              Copy to .env (gitignored) and fill in
 ```
 
 ---
 
-## Running Tests
+## Getting started
 
-### Without pytest (built-in only)
 ```bash
-python -m unittest tests.unit.test_validators tests.api.test_profile tests.api.test_logout -v
+# 1. Create and activate a virtual environment
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+# source .venv/bin/activate   # macOS/Linux
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Create your local env file (never commit .env)
+copy .env.example .env        # Windows  (cp on macOS/Linux)
+#    then set a real SECRET_KEY inside .env
+
+# 4. (Optional) seed local dev data
+python seed_dev.py
+
+# 5. Run the dev server
+python run.py                 # http://localhost:5000
 ```
 
-### With pytest + coverage (CI environment)
-```bash
-pip install pytest pytest-cov
-pytest tests/unit/ tests/api/ --cov=app --cov-report=term-missing -v
-```
-
-### Selenium UI tests (requires ChromeDriver + running server)
-```bash
-flask --app wsgi run &
-SELENIUM_BASE_URL=http://localhost:5000 python -m unittest tests.ui.test_logout -v
-```
+Quick check the server is up: `GET http://localhost:5000/api/health` → `{"status": "ok"}`.
 
 ---
 
-## Test Coverage Map
+## Testing
 
-| Test ID      | Description                                     | Type        | Status |
-|--------------|-------------------------------------------------|-------------|--------|
-| TC-PRF-001   | Valid profile update persists to DB             | Integration | ✅     |
-| TC-PRF-002   | Updated fields reflected on profile page        | Integration | ✅     |
-| TC-PRF-003   | Email modification rejected — HTTP 403          | Integration | ✅     |
-| TC-PRF-004   | Student ID modification rejected — HTTP 403     | Integration | ✅     |
-| TC-PRF-005   | Blank display_name rejected — HTTP 400          | Integration | ✅     |
-| TC-PRF-006   | Non-numeric contact number rejected — HTTP 400  | Integration | ✅     |
-| TC-PRF-007   | Contact number < 8 digits rejected — HTTP 400   | Integration | ✅     |
-| TC-PRF-008   | Exactly 8-digit contact number accepted         | Integration | ✅     |
-| TC-PRF-009   | Cross-user update rejected — HTTP 403           | Integration | ✅     |
-| TC-PRF-010   | Unauthenticated PUT rejected — HTTP 401         | Integration | ✅     |
-| TC-PRF-011   | Unauthenticated GET /profile redirects to login | Integration | ✅     |
-| TC-LGT-001   | Active session logout returns HTTP 200          | Integration | ✅     |
-| TC-LGT-002   | Protected route blocked after logout — 401      | Integration | ✅     |
-| TC-LGT-003   | Replayed token after logout rejected — 401      | Integration | ✅     |
-| TC-LGT-004   | Logout with no session — HTTP 401               | Integration | ✅     |
-| TC-LGT-005   | Logout button redirects to /login               | Selenium    | ⏭️ skip (no ChromeDriver) |
-| TC-LGT-006   | Back button after logout blocked                | Selenium    | ⏭️ skip (no ChromeDriver) |
+```bash
+pytest                         # full suite + coverage report
+pytest tests/unit              # unit tests only
+pytest tests/api               # API tests only
+pylint app --rcfile=setup.cfg  # code quality (must score >= 7.0)
+```
+
+Coverage target: ≥ 60% of application logic (current: ~97%).
+Test functions are named after wiki test-case IDs for traceability
+(e.g. `test_tc_rev_001_buyer_reviews_seller`).
 
 ---
 
-## Key Design Decisions
+## API endpoints (this repo)
 
-**Token store** — `_active_tokens` is a module-level dict in `app/auth/routes.py`.
-Logout removes the token immediately, so replayed tokens are rejected server-side
-(addresses the risk flagged in the US-25 test plan).
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/api/health` | public | Health check → `{"status":"ok"}` |
+| GET | `/api/users/<id>/reviews` | required | Reviews + overall average/count (`?sort=`, `?rating=` filter the list) |
+| POST | `/api/reviews` | required | Submit a review for an ACCEPTED transaction |
+| GET | `/users/<id>/profile` | required (page) | Seller profile page (supports `?sort=`, `?rating=`) |
+| GET | `/api/admin/reports` | admin | US-05 — list all reports |
+| POST | `/api/admin/reports/<id>/remove` | admin | US-05 — remove listing (`status='removed'`) + resolve |
+| POST | `/api/admin/reports/<id>/dismiss` | admin | US-05 — resolve report, keep listing |
+| GET | `/api/admin/users` | admin | US-08 — list all users |
+| POST | `/api/admin/users/<id>/suspend` | admin | US-08 — suspend a non-admin user |
+| POST | `/api/admin/users/<id>/reinstate` | admin | US-08 — reinstate a suspended user |
 
-**Immutable fields** — Email and Student ID are checked in `enforce_immutable_fields()`
-before any DB write, not on the frontend, satisfying the server-side enforcement risk.
+---
 
-**Ownership check** — `check_profile_ownership()` compares the session user ID
-(extracted from the token) against the URL parameter, never the request body.
-This addresses the risk of a client-supplied user ID bypass.
+## CI/CD pipeline
 
-**Test isolation** — every test injects a fresh `sqlite3.connect(":memory:")`
-connection via `set_test_connection()` and clears it in `tearDown()`.
-No test leaves data that can affect another test.
+Defined in [`.gitlab-ci.yml`](.gitlab-ci.yml). Stages:
+
+1. **lint** — `pylint` (build fails below score 7.0)
+2. **test** — `unit-test`, `api-test`, `ui-test`, and a combined `coverage` job
+3. **security** — GitLab SAST + Secret Detection
+
+**Secrets:** set `SECRET_KEY` in *Settings → CI/CD → Variables* (masked + protected).
+Never commit `.env`.
+
+---
+
+## Integration notes
+
+This scaffold runs standalone. Before another epic merges to `main`:
+
+- **Database schema** — `app/db.py` and `seed_dev.py` define minimal `users` and
+  `transactions` tables so the app runs alone. The owners of auth (users) and
+  offers/transactions are the source of truth for those tables; reconcile column
+  names before merging so the reviews queries (`users.id`, `users.display_name`,
+  `transactions.status = 'ACCEPTED'`) still resolve.
+- **Auth** — review routes read `session['user_id']`. Confirm the real session key
+  and login endpoint, then update `app/reviews/routes.py` and `tests/conftest.py`
+  together.
+- **App factory** — when combining factories, keep one `create_app()` and ensure
+  each blueprint is registered exactly once.
+
+See [DEFINITION_OF_DONE.md](DEFINITION_OF_DONE.md) for the merge checklist.

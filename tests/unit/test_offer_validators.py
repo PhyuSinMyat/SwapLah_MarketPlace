@@ -4,9 +4,9 @@ Test Coverage:
 - validate_price_offer: 7 test cases
 - validate_swap_listing_id: 6 test cases
 - validate_offer_ownership: 2 test cases
-- validate_offer_type: 6 test cases
+- validate_offer_type: 7 test cases
 
-Total: 21 unit tests for comprehensive edge case coverage
+Total: 22 unit tests for comprehensive edge case coverage
 """
 
 import unittest

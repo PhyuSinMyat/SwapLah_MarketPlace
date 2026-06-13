@@ -1,192 +1,206 @@
-"""Authentication routes for SwapLah.
+"""Authentication routes.
 
-  POST /api/auth/login          — issue a session token
-  POST /api/auth/logout         — invalidate the session token (US-25)
-  GET  /api/auth/listings/new   — protected sample route for logout tests
-  GET  /api/auth/status         — return authenticated user (test helper)
+US-01  POST /api/register        — student registration (201 on success)
+US-01  POST /api/login           — start session (200 on success)
+US-01  POST /api/logout          — end session
+US-04  GET  /profile             — own profile (must be logged in)
+US-04  GET  /profile/<user_id>   — own profile by explicit id (403 for others)
 """
+import re
+import bcrypt
+from flask import request, jsonify, session
 
-import hashlib
-import logging
-import os
-import time
+from app.db import get_db
+from . import auth_bp
 
-from flask import Blueprint, jsonify, redirect, request, session, url_for
-from werkzeug.security import check_password_hash
+_NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
 
-auth_bp = Blueprint("auth", __name__)
-log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# In-process token store: token -> {"user_id": int, "expires_at": float}
-# Intentionally module-level so tests can inspect and reset it.
+# Helpers
 # ---------------------------------------------------------------------------
-_active_tokens: dict = {}
 
-SESSION_LIFETIME = 1800  # 30 minutes
+def _validate_register(data):
+    """Return (error_message, http_status) or (None, None) if valid."""
+    required = [
+        'student_id', 'first_name', 'last_name',
+        'display_name', 'email', 'contact_number', 'password',
+    ]
+    for field in required:
+        if not str(data.get(field, '')).strip():
+            return f'{field} is required', 400
+
+    if not _NYP_EMAIL_RE.match(data['email'].strip()):
+        return 'Only NYP email addresses (@mymail.nyp.edu.sg) are accepted.', 400
+
+    if len(data['password']) < 8:
+        return 'Password must be at least 8 characters.', 400
+
+    if len(re.sub(r'\D', '', data['contact_number'])) < 8:
+        return 'Contact Number must be at least 8 digits.', 400
+
+    return None, None
 
 
-def _generate_token() -> str:
-    return hashlib.sha256(os.urandom(32)).hexdigest()
+# ---------------------------------------------------------------------------
+# US-01: Registration
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/api/register', methods=['POST'])
+def register():
+    """US-01: Create a new student account."""
+    if session.get('user_id'):
+        return jsonify({'redirect': '/dashboard'}), 302
+
+    data = request.get_json(silent=True) or {}
+
+    error, status = _validate_register(data)
+    if error:
+        return jsonify({'error': error}), status
+
+    db = get_db()
+
+    if db.execute('SELECT id FROM users WHERE email = ?',
+                  (data['email'].strip().lower(),)).fetchone():
+        return jsonify({'error': 'An account with this email already exists.'}), 409
+
+    if db.execute('SELECT id FROM users WHERE student_id = ?',
+                  (data['student_id'].strip(),)).fetchone():
+        return jsonify({'error': 'This Student ID is already registered.'}), 409
+
+    pw_hash = bcrypt.hashpw(
+        data['password'].encode('utf-8'), bcrypt.gensalt()
+    ).decode('utf-8')
+
+    db.execute(
+        'INSERT INTO users '
+        '(student_id, first_name, last_name, display_name, email, contact_number, password_hash) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (
+            data['student_id'].strip(),
+            data['first_name'].strip(),
+            data['last_name'].strip(),
+            data['display_name'].strip(),
+            data['email'].strip().lower(),
+            data['contact_number'].strip(),
+            pw_hash,
+        ),
+    )
+    db.commit()
+
+    return jsonify({'message': 'Account created successfully. Please log in.'}), 201
 
 
-def get_current_user_id():
-    """Return the authenticated user id from the browser session or Bearer token.
+# ---------------------------------------------------------------------------
+# US-01: Login / Logout
+# ---------------------------------------------------------------------------
 
-    Browser UI requests use Flask's signed session cookie. API clients and
-    tests may use ``Authorization: Bearer <token>``.
+@auth_bp.route('/api/login', methods=['POST'])
+def login():
+    """US-01: Authenticate and start a session."""
+    data = request.get_json(silent=True) or {}
+    email = str(data.get('email', '')).strip().lower()
+    password = str(data.get('password', ''))
+
+    if not email or not password:
+        return jsonify({'error': 'Email and password are required.'}), 400
+
+    db = get_db()
+    user = db.execute(
+        'SELECT * FROM users WHERE email = ?', (email,)
+    ).fetchone()
+
+    if not user or not bcrypt.checkpw(
+        password.encode('utf-8'), user['password_hash'].encode('utf-8')
+    ):
+        return jsonify({'error': 'Invalid email or password.'}), 401
+
+    # US-08 AC3 (Admin epic, Darian): a suspended account cannot log in.
+    # account_status is added to users by app/db.py's admin migration.
+    if user['account_status'] == 'suspended':
+        return jsonify({
+            'error': 'Your account has been suspended. '
+                     'Please contact the administrator.'
+        }), 403
+
+    session.clear()
+    session['user_id'] = user['id']
+    return jsonify({'message': 'Logged in successfully.', 'user_id': user['id']}), 200
+
+
+@auth_bp.route('/api/logout', methods=['POST'])
+def logout():
+    """US-01: End the current session."""
+    session.clear()
+    return jsonify({'message': 'Logged out successfully.'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-04: Profile
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/profile', methods=['GET'])
+@auth_bp.route('/profile/<int:user_id>', methods=['GET'])
+def profile(user_id=None):
+    """US-04: Return the logged-in user's profile (no password fields)."""
+    current_user_id = session.get('user_id')
+
+    if not current_user_id:
+        return jsonify({'error': 'Unauthorized. Please log in.', 'redirect': '/login'}), 401
+
+    target_id = user_id if user_id is not None else current_user_id
+
+    if target_id != current_user_id:
+        return jsonify({'error': 'Forbidden. You may only view your own profile.'}), 403
+
+    db = get_db()
+    user = db.execute(
+        'SELECT id, student_id, first_name, last_name, display_name, email, contact_number '
+        'FROM users WHERE id = ?',
+        (current_user_id,),
+    ).fetchone()
+
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
+
+    return jsonify({
+        'id': user['id'],
+        'student_id': user['student_id'],
+        'first_name': user['first_name'],
+        'last_name': user['last_name'],
+        'display_name': user['display_name'],
+        'email': user['email'],
+        'contact_number': user['contact_number'],
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# Helper functions for other modules (offers, etc.)
+# ---------------------------------------------------------------------------
+
+def require_auth(func):
+    """Decorator to require authentication via session.
+
+    Used by offers and other modules that need authentication.
     """
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        token = auth_header[len("Bearer "):]
-        record = _active_tokens.get(token)
-        if record is None:
-            return None
-        if time.time() > record["expires_at"]:
-            del _active_tokens[token]
-            return None
-        return record["user_id"]
-
-    return session.get("user_id")
-
-
-def _password_matches(stored_hash: str, password: str) -> bool:
-    """Return True for supported password hash formats.
-
-    Existing tests and seed data use the project's legacy SHA-256 helper, while
-    some Flask fixtures commonly use Werkzeug hashes. Supporting both keeps
-    login deterministic across API and Selenium test setup.
-    """
-    from app.database import hash_password
-
-    if stored_hash == hash_password(password):
-        return True
-
-    try:
-        return check_password_hash(stored_hash, password)
-    except ValueError:
-        return False
-
-
-def require_auth(f):
-    """Decorator that returns 401 when no valid session token is present."""
     from functools import wraps
 
-    @wraps(f)
+    @wraps(func)
     def wrapper(*args, **kwargs):
-        if get_current_user_id() is None:
-            return jsonify({"error": "Unauthorised. Please log in."}), 401
-        return f(*args, **kwargs)
+        if 'user_id' not in session:
+            return jsonify({'error': 'Authentication required'}), 401
+        return func(*args, **kwargs)
 
     return wrapper
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
+def get_current_user_id():
+    """Get current user ID from session.
 
+    Returns:
+        int: User ID from session
 
-@auth_bp.route("/login", methods=["POST"])
-def login():
-    """Authenticate a student and return a session token.
-
-    Body: { "email": "...", "password": "..." }
+    Raises:
+        Returns None if not authenticated
     """
-    from app.database import get_db
-
-    data = request.get_json(silent=True) or {}
-    email = (data.get("email") or data.get("username") or "").strip().lower()
-    password = data.get("password", "")
-    log.debug("login attempt: email=%r payload_keys=%s", email, sorted(data.keys()))
-
-    if not email or not password:
-        log.warning(
-            "login failed: missing email or password payload keys=%s",
-            sorted(data.keys()),
-        )
-        return jsonify({"error": "Email and password are required."}), 400
-
-    conn = get_db()
-    row = conn.execute(
-        "SELECT id, password_hash FROM users "
-        "WHERE lower(email) = ? OR lower(student_id) = ?",
-        (email, email),
-    ).fetchone()
-
-    if row is None:
-        log.warning("login failed: no user matched %r", email)
-        return jsonify({"error": "Invalid email or password."}), 401
-    if not _password_matches(row["password_hash"], password):
-        log.warning("login failed: bad password for user_id=%s", row["id"])
-        return jsonify({"error": "Invalid email or password."}), 401
-
-    token = _generate_token()
-    _active_tokens[token] = {
-        "user_id": row["id"],
-        "expires_at": time.time() + SESSION_LIFETIME,
-    }
-    session.clear()
-    session["user_id"] = row["id"]
-
-    user_row = conn.execute(
-        "SELECT id, student_id, email, display_name, contact_number "
-        "FROM users WHERE id = ?",
-        (row["id"],),
-    ).fetchone()
-
-    log.info("login ok: user_id=%s", row["id"])
-    return jsonify({"token": token, "user": dict(user_row)}), 200
-
-
-@auth_bp.route("/logout", methods=["POST"])
-def logout():
-    """Invalidate the current session token (US-25).
-
-    Authorization: Bearer <token>
-
-    Responses:
-        200 — logged out
-        401 — no active session
-    """
-    had_session = session.get("user_id") is not None
-    session.clear()
-
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        if had_session:
-            return jsonify({"message": "Logged out successfully."}), 200
-        return jsonify({"error": "No active session."}), 401
-
-    token = auth_header[len("Bearer "):]
-    if token not in _active_tokens:
-        if had_session:
-            return jsonify({"message": "Logged out successfully."}), 200
-        return jsonify({"error": "No active session."}), 401
-
-    del _active_tokens[token]
-    return jsonify({"message": "Logged out successfully."}), 200
-
-
-@auth_bp.route("/listings/new", methods=["GET"])
-@require_auth
-def new_listing():
-    """Protected route used by TC-LGT-002 and TC-LGT-003."""
-    return jsonify({"message": "New listing form data."}), 200
-
-
-@auth_bp.route("/status", methods=["GET"])
-@require_auth
-def status():
-    """Return the authenticated user's data (test helper)."""
-    from app.database import get_db
-
-    user_id = get_current_user_id()
-    conn = get_db()
-    row = conn.execute(
-        "SELECT id, student_id, email, display_name, contact_number "
-        "FROM users WHERE id = ?",
-        (user_id,),
-    ).fetchone()
-    if row is None:
-        return jsonify({"error": "User not found."}), 404
-    return jsonify({"user": dict(row)}), 200
+    return session.get('user_id')

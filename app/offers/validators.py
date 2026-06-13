@@ -1,7 +1,7 @@
-"""Pure validation functions for offers module.
+"""Validation functions for offers.
 
-These functions are unit-testable and contain no database logic.
-Each function returns (is_valid: bool, error_message: str | None).
+Pure validation functions that return (is_valid, error_message) tuples.
+Used by routes.py to validate offer submissions.
 """
 
 
@@ -9,96 +9,83 @@ def validate_price_offer(price_offer):
     """Validate price offer amount.
 
     Args:
-        price_offer: The proposed price (can be int, float, or string)
+        price_offer: Price value to validate (can be int, float, or string)
 
     Returns:
-        tuple: (is_valid: bool, error_message: str | None)
-
-    Rules:
-        - Must not be None
-        - Must be convertible to float
-        - Must be positive (> 0)
+        tuple: (is_valid: bool, error_message: str or None)
     """
     if price_offer is None:
-        return False, "Price offer is required for price-type offers"
+        return False, "Price offer is required for price offers"
 
     try:
         price = float(price_offer)
     except (ValueError, TypeError):
-        return False, "Price must be a valid number"
+        return False, "Price offer must be a valid number"
 
     if price < 0:
-        return False, "Price cannot be negative"
+        return False, "Price offer cannot be negative"
 
     if price == 0:
-        return False, "Price must be greater than zero"
+        return False, "Price offer must be greater than zero"
 
     return True, None
 
 
-def validate_swap_listing_id(swap_listing_id, buyer_listings):
-    """Validate swap listing belongs to buyer.
+def validate_swap_listing_id(swap_listing_id, buyer_active_listings):
+    """Validate swap listing ID is owned by buyer.
 
     Args:
-        swap_listing_id: The listing ID to swap
-        buyer_listings: List of listing IDs owned by buyer
+        swap_listing_id: Listing ID to validate
+        buyer_active_listings: List of buyer's active listing IDs
 
     Returns:
-        tuple: (is_valid: bool, error_message: str | None)
-
-    Rules:
-        - Must not be None
-        - Must be convertible to int
-        - Must be in buyer's listing IDs
+        tuple: (is_valid: bool, error_message: str or None)
     """
     if swap_listing_id is None:
-        return False, "Swap listing ID is required for swap-type offers"
+        return False, "Swap listing ID is required for swap offers"
 
     try:
-        listing_id = int(swap_listing_id)
+        swap_id = int(swap_listing_id)
     except (ValueError, TypeError):
         return False, "Swap listing ID must be a valid integer"
 
-    if listing_id not in buyer_listings:
-        return False, "You can only offer items from your own listings."
+    if swap_id not in buyer_active_listings:
+        return False, "You can only offer items from your own listings"
 
     return True, None
 
 
-def validate_offer_ownership(offer_seller_id, current_user_id):
-    """Check if current user owns the listing being offered on.
+def validate_offer_ownership(listing_seller_id, buyer_id):
+    """Validate buyer is not the listing owner.
 
     Args:
-        offer_seller_id: The seller ID of the listing
-        current_user_id: The ID of the user making the offer
+        listing_seller_id: ID of listing owner
+        buyer_id: ID of buyer making offer
 
     Returns:
-        tuple: (is_valid: bool, error_message: str | None)
-
-    Rules:
-        - Users cannot make offers on their own listings
+        tuple: (is_valid: bool, error_message: str or None)
     """
-    if offer_seller_id == current_user_id:
-        return False, "Cannot make offer on your own listing"
+    if listing_seller_id == buyer_id:
+        return False, "You cannot make an offer on your own listing"
 
     return True, None
 
 
 def validate_offer_type(offer_type):
-    """Validate offer type is valid.
+    """Validate offer type is 'price' or 'swap'.
 
     Args:
-        offer_type: The type of offer ('price' or 'swap')
+        offer_type: Offer type string to validate
 
     Returns:
-        tuple: (is_valid: bool, error_message: str | None)
+        tuple: (is_valid: bool, error_message: str or None)
     """
     if not offer_type:
         return False, "Offer type is required"
 
-    normalized = offer_type.lower().strip()
+    offer_type_clean = str(offer_type).strip().lower()
 
-    if normalized not in ["price", "swap"]:
+    if offer_type_clean not in ['price', 'swap']:
         return False, "Offer type must be 'price' or 'swap'"
 
     return True, None

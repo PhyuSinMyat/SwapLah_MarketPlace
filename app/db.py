@@ -1,0 +1,193 @@
+"""Database connection helpers and schema initialization.
+
+Only MY table (reviews) is defined here. Stubs for teammates' tables
+are provided so this standalone skeleton can run locally. Replace the
+stub CREATE TABLE statements with the real schema once you pull the repo
+and read Bhargavi's + Phyu's migration files.
+"""
+import sqlite3
+import click
+from flask import current_app, g
+
+
+def get_db():
+    """Return (or create) a per-request DB connection."""
+    if 'db' not in g:
+        db_path = current_app.config['DATABASE']
+        is_uri = db_path.startswith('file:')
+        g.db = sqlite3.connect(db_path, uri=is_uri)
+        g.db.row_factory = sqlite3.Row
+    return g.db
+
+
+def close_db(e=None):  # pylint: disable=unused-argument
+    """Close the per-request DB connection (registered as teardown_appcontext)."""
+    db = g.pop('db', None)
+    if db is not None:
+        db.close()
+
+
+def _create_stub_tables(db):
+    """Merged schemas from all team members.
+
+    - users: Bhargavi's auth table (THEIRS)
+    - listings: Combined from Shafiya's listings (see _create_listings_table below - theirs is more complete)
+    - offers: Phyu's offers table (OURS)
+    - transactions: Phyu's transactions table (OURS) + reviews integration
+    """
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id      TEXT    UNIQUE NOT NULL,
+            first_name      TEXT    NOT NULL,
+            last_name       TEXT    NOT NULL,
+            display_name    TEXT    NOT NULL,
+            email           TEXT    UNIQUE NOT NULL,
+            contact_number  TEXT    NOT NULL,
+            password_hash   TEXT    NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS offers (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id      INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            offer_type      TEXT NOT NULL CHECK(offer_type IN ('price', 'swap')),
+            price_offer     REAL,
+            swap_listing_id INTEGER,
+            status          TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(status IN ('pending', 'accepted', 'rejected')),
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id),
+            FOREIGN KEY (swap_listing_id) REFERENCES listings(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS transactions (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            offer_id        INTEGER,
+            listing_id      INTEGER NOT NULL,
+            seller_id       INTEGER NOT NULL,
+            buyer_id        INTEGER NOT NULL,
+            transaction_type TEXT,
+            amount          REAL,
+            status          TEXT NOT NULL DEFAULT 'PENDING',
+            transaction_date TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY (offer_id) REFERENCES offers(id),
+            FOREIGN KEY (listing_id) REFERENCES listings(id),
+            FOREIGN KEY (seller_id) REFERENCES users(id),
+            FOREIGN KEY (buyer_id) REFERENCES users(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_offers_listing
+            ON offers(listing_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_buyer
+            ON offers(buyer_id);
+        CREATE INDEX IF NOT EXISTS idx_offers_status
+            ON offers(status);
+        CREATE INDEX IF NOT EXISTS idx_transactions_seller
+            ON transactions(seller_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_buyer
+            ON transactions(buyer_id);
+    """)
+
+
+def _create_reviews_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id INTEGER NOT NULL REFERENCES transactions(id),
+            reviewer_id    INTEGER NOT NULL REFERENCES users(id),
+            reviewee_id    INTEGER NOT NULL REFERENCES users(id),
+            rating         INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+            comment        TEXT,
+            created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(transaction_id, reviewer_id)
+        )
+    """)
+
+
+def _create_listings_table(db):
+    """Schema for the Listings epic (US-06 Create, US-07 Edit).
+
+    Owned by Shafiya. `seller_id` references users(id) (Bhargavi's auth table).
+    `updated_at` is bumped explicitly on edit (US-07/AC2) — SQLite does not
+    auto-update it. `image` is NOT NULL because every listing must carry an
+    image per US-06/AC1.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS listings (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            seller_id   INTEGER NOT NULL REFERENCES users(id),
+            title       TEXT    NOT NULL,
+            description TEXT    NOT NULL,
+            price       REAL    NOT NULL,
+            category    TEXT    NOT NULL,
+            condition   TEXT    NOT NULL,
+            image       TEXT    NOT NULL,
+            status      TEXT    NOT NULL DEFAULT 'active',
+            created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
+def _migrate_admin_columns(db):
+    """Add the Admin epic's columns to the users table (US-08).
+
+    Bhargavi's users table predates the Admin epic, so `is_admin` and
+    `account_status` are added here. ALTER ... ADD COLUMN with a constant
+    default is safe and fills existing rows (is_admin=0, status='active').
+    Idempotent: only adds a column that is missing.
+    """
+    existing = {row['name'] for row in db.execute('PRAGMA table_info(users)').fetchall()}
+    if 'is_admin' not in existing:
+        db.execute('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+    if 'account_status' not in existing:
+        db.execute(
+            "ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'"
+        )
+
+
+def _create_reports_table(db):
+    """Reports against a listing (US-05 Admin Review Reports).
+
+    status is 'PENDING' or 'RESOLVED'. A report references Shafiya's listings
+    and Bhargavi's users. US-05 'remove' sets listings.status='removed' (which
+    the public listings query hides) and resolves the report.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS reports (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id   INTEGER NOT NULL REFERENCES listings(id),
+            reporter_id  INTEGER NOT NULL REFERENCES users(id),
+            reason       TEXT    NOT NULL,
+            description  TEXT    NOT NULL,
+            status       TEXT    NOT NULL DEFAULT 'PENDING',
+            submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
+def init_db():
+    """Create all tables (idempotent — uses IF NOT EXISTS)."""
+    db = get_db()
+    _create_stub_tables(db)
+    _create_reviews_table(db)
+    _create_listings_table(db)
+    _migrate_admin_columns(db)
+    _create_reports_table(db)
+    db.commit()
+
+
+def init_app(app):
+    """Register DB teardown and CLI command with the app."""
+    app.teardown_appcontext(close_db)
+    app.cli.add_command(_init_db_command)
+
+
+@click.command('init-db')
+def _init_db_command():
+    """CLI: flask init-db"""
+    init_db()
+    click.echo('Database initialised.')

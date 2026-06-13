@@ -1,0 +1,254 @@
+"""Route handlers for the Reviews & Trust epic.
+
+US-09  GET  /api/users/<seller_id>/reviews      — view ratings + reviews
+US-10  GET  /users/<seller_id>/profile          — seller profile page
+US-19  POST /api/reviews                        — submit a review
+US-20  (extends US-09 via ?sort= and ?rating=)
+
+Auth pattern (match Bhargavi's existing behavior exactly):
+  API endpoints  → 401 empty body when unauthenticated
+  Page routes    → redirect to /login when unauthenticated
+
+TODO before integrating: read app/auth.py to get the real session key
+     and the login endpoint name.  Replace _current_user_id() and
+     _page_auth_required() accordingly.
+TODO before integrating: confirm Phyu's transaction column names
+     (buyer_id, seller_id, status literal 'ACCEPTED').
+"""
+from flask import request, jsonify, session, redirect, render_template
+
+from app.db import get_db
+from . import reviews_bp
+from .utils import calculate_average_rating, parse_review_filters, sort_to_sql_direction
+
+
+# ---------------------------------------------------------------------------
+# Auth helpers — replace with Bhargavi's decorators once her code is read
+# ---------------------------------------------------------------------------
+
+def _current_user_id():
+    """Return the logged-in user's id, or None."""
+    return session.get('user_id')  # TODO: confirm key name with Bhargavi
+
+
+def _api_auth_required():
+    """Return (empty 401 response) if not logged in, else None."""
+    if not _current_user_id():
+        return '', 401
+    return None
+
+
+def _page_auth_required():
+    """Redirect to /login if not logged in, else None.
+
+    Uses a hardcoded path so tests don't require Bhargavi's auth blueprint.
+    TODO: replace '/login' with url_for('auth.login') once blueprint name confirmed.
+    """
+    if not _current_user_id():
+        return redirect('/login')
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Shared DB helpers
+# ---------------------------------------------------------------------------
+
+def _user_exists(db, user_id):
+    row = db.execute('SELECT id FROM users WHERE id = ?', (user_id,)).fetchone()
+    return row is not None
+
+
+def _fetch_reviews(db, seller_id, sort, rating):
+    """Query reviews for *seller_id* with optional sort + rating filter."""
+    direction = sort_to_sql_direction(sort)
+    base = (
+        'SELECT r.rating, r.comment, r.created_at, u.display_name AS reviewer_name '
+        'FROM reviews r '
+        'JOIN users u ON u.id = r.reviewer_id '
+        'WHERE r.reviewee_id = ?'
+    )
+    params = [seller_id]
+    if rating is not None:
+        base += ' AND r.rating = ?'
+        params.append(rating)
+    # direction is either 'ASC' or 'DESC' — validated by parse_review_filters
+    base += f' ORDER BY r.created_at {direction}'
+    return db.execute(base, params).fetchall()
+
+
+def _rating_summary(db, seller_id):
+    """Overall average (1 dp) + total count across ALL of a seller's reviews.
+
+    Computed independently of any sort/rating filter so the headline trust
+    metrics stay stable when the displayed list is filtered (US-09 AC1/AC5).
+    """
+    rows = db.execute(
+        'SELECT rating FROM reviews WHERE reviewee_id = ?', (seller_id,)
+    ).fetchall()
+    return calculate_average_rating(rows), len(rows)
+
+
+# ---------------------------------------------------------------------------
+# US-09 + US-20  GET /api/users/<seller_id>/reviews
+# ---------------------------------------------------------------------------
+
+def _build_review_list(rows):
+    return [
+        {
+            'reviewer_name': row['reviewer_name'],
+            'rating': row['rating'],
+            'date': row['created_at'],
+            'comment': row['comment'] if row['comment'] else 'No comment.',
+        }
+        for row in rows
+    ]
+
+
+@reviews_bp.route('/api/users/<int:seller_id>/reviews', methods=['GET'])
+def get_seller_reviews(seller_id):
+    """US-09/AC6 + US-20: authenticated users view a seller's reviews."""
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    if not _user_exists(db, seller_id):
+        return jsonify({'error': 'Seller not found'}), 404
+
+    sort, rating, err = parse_review_filters(request.args)
+    if err:
+        return jsonify({'error': err}), 400
+
+    # average + count = ALL reviews (overall trust metric); list = filtered view
+    average, total = _rating_summary(db, seller_id)
+    rows = _fetch_reviews(db, seller_id, sort, rating)
+
+    return jsonify({
+        'average_rating': average,
+        'review_count': total,
+        'reviews': _build_review_list(rows),
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# US-10  GET /users/<seller_id>/profile
+# ---------------------------------------------------------------------------
+
+@reviews_bp.route('/users/<int:seller_id>/profile', methods=['GET'])
+def seller_profile(seller_id):
+    """US-10/AC5: page route — unauthenticated users are redirected to /login."""
+    guard = _page_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    seller = db.execute(
+        'SELECT id, display_name FROM users WHERE id = ?', (seller_id,)
+    ).fetchone()
+    if not seller:
+        return 'Not found', 404
+
+    # Reuse the same query + filter logic as the US-09 API (DRY). A page should
+    # not 400 on a stray query string, so invalid params fall back to defaults.
+    sort, rating, err = parse_review_filters(request.args)
+    if err:
+        sort, rating = 'newest', None
+    average, total = _rating_summary(db, seller_id)
+    rows = _fetch_reviews(db, seller_id, sort, rating)
+
+    return render_template(
+        'reviews/seller_profile.html',
+        seller=dict(seller),
+        reviews=[dict(r) for r in rows],
+        average_rating=average,
+        review_count=total,
+    )
+
+
+# ---------------------------------------------------------------------------
+# US-19  POST /api/reviews
+# ---------------------------------------------------------------------------
+
+def _validate_submit_body(data):
+    """Validate POST body for submit_review. Returns error string or None."""
+    if not data:
+        return 'Request body must be JSON'
+    if 'transaction_id' not in data:
+        return 'transaction_id is required'
+    if 'rating' not in data:
+        return 'rating is required'
+    rating = data.get('rating')
+    # bool is a subclass of int — reject True/False explicitly so JSON
+    # `true` is never silently stored as rating 1.
+    if isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
+        return 'rating must be an integer between 1 and 5'
+    return None
+
+
+def _get_transaction(db, transaction_id):
+    return db.execute(
+        'SELECT id, buyer_id, seller_id, status FROM transactions WHERE id = ?',
+        (transaction_id,),
+    ).fetchone()
+
+
+def _resolve_reviewee(transaction, reviewer_id):
+    """Return the other participant's id, or None if reviewer is not a participant."""
+    if reviewer_id == transaction['buyer_id']:
+        return transaction['seller_id']
+    if reviewer_id == transaction['seller_id']:
+        return transaction['buyer_id']
+    return None
+
+
+def _review_exists(db, transaction_id, reviewer_id):
+    row = db.execute(
+        'SELECT id FROM reviews WHERE transaction_id = ? AND reviewer_id = ?',
+        (transaction_id, reviewer_id),
+    ).fetchone()
+    return row is not None
+
+
+def _authorise_review(db, transaction_id, reviewer_id):
+    """Validate transaction access for US-19. Returns (reviewee_id, error_tuple_or_None)."""
+    transaction = _get_transaction(db, transaction_id)
+    if not transaction:
+        return None, (jsonify({'error': 'Transaction not found'}), 404)
+    if transaction['status'] != 'ACCEPTED':
+        return None, (jsonify({'error': 'Transaction is not completed'}), 400)
+    reviewee_id = _resolve_reviewee(transaction, reviewer_id)
+    if reviewee_id is None:
+        return None, (jsonify({'error': 'You are not a participant in this transaction'}), 403)
+    if _review_exists(db, transaction_id, reviewer_id):
+        return None, (jsonify({'error': 'You have already reviewed this transaction'}), 409)
+    return reviewee_id, None
+
+
+@reviews_bp.route('/api/reviews', methods=['POST'])
+def submit_review():
+    """US-19: submit a review for a completed (ACCEPTED) transaction."""
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    reviewer_id = _current_user_id()
+    data = request.get_json(silent=True)
+
+    err = _validate_submit_body(data)
+    if err:
+        return jsonify({'error': err}), 400
+
+    db = get_db()
+    reviewee_id, auth_err = _authorise_review(db, data['transaction_id'], reviewer_id)
+    if auth_err:
+        return auth_err
+
+    db.execute(
+        'INSERT INTO reviews '
+        '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
+        'VALUES (?, ?, ?, ?, ?)',
+        (data['transaction_id'], reviewer_id, reviewee_id,
+         data['rating'], data.get('comment')),
+    )
+    db.commit()
+    return jsonify({'message': 'Review submitted successfully'}), 201
