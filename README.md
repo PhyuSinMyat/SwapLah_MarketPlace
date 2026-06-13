@@ -95,9 +95,9 @@ Test functions are named after wiki test-case IDs for traceability
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/api/health` | public | Health check → `{"status":"ok"}` |
-| GET | `/api/users/<id>/reviews` | required | Reviews + average rating (`?sort=`, `?rating=`) |
+| GET | `/api/users/<id>/reviews` | required | Reviews + overall average/count (`?sort=`, `?rating=` filter the list) |
 | POST | `/api/reviews` | required | Submit a review for an ACCEPTED transaction |
-| GET | `/users/<id>/profile` | required (page) | Seller profile page |
+| GET | `/users/<id>/profile` | required (page) | Seller profile page (supports `?sort=`, `?rating=`) |
 | GET | `/api/admin/reports` | admin | US-05 — list all reports |
 | POST | `/api/admin/reports/<id>/remove` | admin | US-05 — remove listing (`status='removed'`) + resolve |
 | POST | `/api/admin/reports/<id>/dismiss` | admin | US-05 — resolve report, keep listing |

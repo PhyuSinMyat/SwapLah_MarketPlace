@@ -54,7 +54,7 @@ def test_us20_rating_out_of_range_returns_400(auth_client, app):
 
 
 def test_us20_filter_by_rating_returns_matching(auth_client, app):
-    """?rating=5 → only the 5-star review returned."""
+    """?rating=5 → list holds only the 5-star review; headline count stays overall."""
     with app.app_context():
         from app.db import get_db
         _setup_reviews(app, get_db())
@@ -62,8 +62,27 @@ def test_us20_filter_by_rating_returns_matching(auth_client, app):
     resp = auth_client.get('/api/users/2/reviews?rating=5')
     assert resp.status_code == 200
     data = resp.get_json()
-    assert data['review_count'] == 1
+    assert data['review_count'] == 3            # overall total, unaffected by filter
+    assert len(data['reviews']) == 1            # filtered list
     assert data['reviews'][0]['rating'] == 5
+
+
+def test_us20_average_reflects_all_reviews_under_filter(auth_client, app):
+    """Headline average is the overall average, NOT the filtered subset's.
+
+    Setup seeds ratings 5, 3, 1 (overall average 3.0). Filtering to 5-star
+    must not inflate the seller's headline average to 5.0.
+    """
+    with app.app_context():
+        from app.db import get_db
+        _setup_reviews(app, get_db())
+
+    resp = auth_client.get('/api/users/2/reviews?rating=5')
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data['average_rating'] == 3.0
+    assert data['review_count'] == 3
+    assert len(data['reviews']) == 1
 
 
 def test_us20_no_matching_reviews_returns_empty_list(auth_client, app):
@@ -118,5 +137,6 @@ def test_us20_combined_sort_and_filter(auth_client, app):
     resp = auth_client.get('/api/users/2/reviews?sort=oldest&rating=3')
     assert resp.status_code == 200
     data = resp.get_json()
-    assert data['review_count'] == 2
+    assert data['review_count'] == 3            # overall total
+    assert len(data['reviews']) == 2            # two 3-star reviews match
     assert all(r['rating'] == 3 for r in data['reviews'])
