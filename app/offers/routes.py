@@ -9,7 +9,7 @@ GET  /api/transactions        — View transaction history
 
 from flask import Blueprint, jsonify, request
 from app.auth.routes import require_auth, get_current_user_id
-from app.database import get_db
+from app.db import get_db
 from app.offers.validators import (
     validate_price_offer,
     validate_swap_listing_id,
@@ -28,11 +28,11 @@ def _validate_listing(listing_id, buyer_id, conn):
         - (None, (json_response, status_code)) if invalid
     """
     listing = conn.execute(
-        "SELECT id, seller_id, is_deleted FROM listings WHERE id = ?",
+        "SELECT id, seller_id, status FROM listings WHERE id = ?",
         (listing_id,)
     ).fetchone()
 
-    if not listing or listing["is_deleted"]:
+    if not listing or listing["status"] != 'active':
         return None, (jsonify({"error": "Listing not found"}), 404)
 
     is_valid, error = validate_offer_ownership(listing["seller_id"], buyer_id)
@@ -77,7 +77,7 @@ def _handle_price_offer(listing_id, buyer_id, price_offer, conn):
 def _get_buyer_listings(buyer_id, conn):
     """Get list of buyer's active listing IDs."""
     rows = conn.execute(
-        "SELECT id FROM listings WHERE seller_id = ? AND is_deleted = 0",
+        "SELECT id FROM listings WHERE seller_id = ? AND status = 'active'",
         (buyer_id,)
     ).fetchall()
     return [row["id"] for row in rows]
@@ -95,11 +95,11 @@ def _validate_swap_listing(swap_listing_id, buyer_id, buyer_listings, conn):
         return jsonify({"error": error}), 400
 
     swap_listing = conn.execute(
-        "SELECT is_deleted FROM listings WHERE id = ? AND seller_id = ?",
+        "SELECT status FROM listings WHERE id = ? AND seller_id = ?",
         (int(swap_listing_id), buyer_id)
     ).fetchone()
 
-    if not swap_listing or swap_listing["is_deleted"]:
+    if not swap_listing or swap_listing["status"] != 'active':
         return jsonify({
             "error": "The item you are offering is no longer active"
         }), 400
@@ -175,11 +175,11 @@ def _verify_listing_ownership(listing_id, owner_id, conn):
         - (None, (json_response, status_code)) if invalid
     """
     listing = conn.execute(
-        "SELECT id, seller_id, title, is_deleted FROM listings WHERE id = ?",
+        "SELECT id, seller_id, title, status FROM listings WHERE id = ?",
         (listing_id,)
     ).fetchone()
 
-    if not listing or listing["is_deleted"]:
+    if not listing or listing["status"] != 'active':
         return None, (jsonify({"error": "Listing not found"}), 404)
 
     if listing["seller_id"] != owner_id:
@@ -260,7 +260,7 @@ def _get_offer_with_listing(offer_id, conn):
     return conn.execute("""
         SELECT
             o.*,
-            l.seller_id, l.title as listing_title, l.is_deleted
+            l.seller_id, l.title as listing_title, l.status as listing_status
         FROM offers o
         JOIN listings l ON o.listing_id = l.id
         WHERE o.id = ?
@@ -319,7 +319,7 @@ def _validate_offer_acceptance(offer, current_user_id):
     if offer["seller_id"] != current_user_id:
         return jsonify({"error": "Only listing owner can accept offers"}), 403
 
-    if offer["is_deleted"]:
+    if offer["listing_status"] != 'active':
         return jsonify({
             "error": "Cannot accept offer on deleted or unavailable listing"
         }), 400
