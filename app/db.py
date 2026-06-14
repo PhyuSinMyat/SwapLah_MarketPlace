@@ -27,15 +27,9 @@ def close_db(e=None):  # pylint: disable=unused-argument
         db.close()
 
 
-def _create_stub_tables(db):
-    """Merged schemas from all team members.
-
-    - users: Bhargavi's auth table (THEIRS)
-    - listings: Shafiya's listings (see _create_listings_table)
-    - offers: Phyu's offers table (OURS)
-    - transactions: Phyu's transactions table (OURS) + reviews integration
-    """
-    db.executescript("""
+def _create_users_table(db):
+    """Create users table (Bhargavi's auth table)."""
+    db.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             student_id      TEXT    UNIQUE NOT NULL,
@@ -45,8 +39,13 @@ def _create_stub_tables(db):
             email           TEXT    UNIQUE NOT NULL,
             contact_number  TEXT    NOT NULL,
             password_hash   TEXT    NOT NULL
-        );
+        )
+    """)
 
+
+def _create_offers_table(db):
+    """Create offers table (Phyu's offers table)."""
+    db.execute("""
         CREATE TABLE IF NOT EXISTS offers (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             listing_id      INTEGER NOT NULL,
@@ -61,8 +60,13 @@ def _create_stub_tables(db):
             FOREIGN KEY (listing_id) REFERENCES listings(id),
             FOREIGN KEY (buyer_id) REFERENCES users(id),
             FOREIGN KEY (swap_listing_id) REFERENCES listings(id)
-        );
+        )
+    """)
 
+
+def _create_transactions_table(db):
+    """Create transactions table (Phyu's table + reviews integration)."""
+    db.execute("""
         CREATE TABLE IF NOT EXISTS transactions (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             offer_id        INTEGER,
@@ -77,8 +81,13 @@ def _create_stub_tables(db):
             FOREIGN KEY (listing_id) REFERENCES listings(id),
             FOREIGN KEY (seller_id) REFERENCES users(id),
             FOREIGN KEY (buyer_id) REFERENCES users(id)
-        );
+        )
+    """)
 
+
+def _create_indexes(db):
+    """Create database indexes for performance."""
+    db.executescript("""
         CREATE INDEX IF NOT EXISTS idx_offers_listing
             ON offers(listing_id);
         CREATE INDEX IF NOT EXISTS idx_offers_buyer
@@ -90,6 +99,14 @@ def _create_stub_tables(db):
         CREATE INDEX IF NOT EXISTS idx_transactions_buyer
             ON transactions(buyer_id);
     """)
+
+
+def _create_stub_tables(db):
+    """Merged schemas from all team members."""
+    _create_users_table(db)
+    _create_offers_table(db)
+    _create_transactions_table(db)
+    _create_indexes(db)
 
 
 def _create_reviews_table(db):
