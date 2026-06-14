@@ -3,9 +3,9 @@
 A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 (textbooks, lab equipment, electronics). Built for IT2112 (26S1), Team 5.
 
-> **This repository** currently contains the foundational scaffold and the
-> **Reviews & Trust** epic (owned by Anson, 241368J). Teammates branch off `main`
-> to add their epics. See [Integration notes](#integration-notes) before merging.
+> **Sprint Status:** Sprint 1 and Sprint 2 completed for all epics (Auth, Listings,
+> Offers & Transactions, Reviews & Trust, Admin & Reports). All features integrated
+> into `main` with 292 passing tests and 97% coverage.
 
 ---
 
@@ -30,10 +30,13 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── __init__.py           Flask app factory (registers blueprints)
 │   ├── core.py               Shared routes — GET /api/health
 │   ├── db.py                 DB connection helpers + schema init
+│   ├── auth/                 Auth & Profile epic (US-01/04)
+│   ├── listings/             Listings epic (US-06/07)
+│   ├── offers/               Offers & Transactions epic (US-02/03/12/13)
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20)
-│   │   ├── routes.py
-│   │   └── utils.py
-│   └── templates/reviews/    Jinja2 templates
+│   ├── admin/                Admin Management epic (US-08)
+│   ├── reports/              Reports epic (US-05/15/18)
+│   └── templates/            Jinja2 templates
 ├── tests/
 │   ├── unit/                 Pure-logic unit tests
 │   ├── api/                  Endpoint tests (positive + negative)
@@ -90,22 +93,59 @@ Test functions are named after wiki test-case IDs for traceability
 
 ---
 
-## API endpoints (this repo)
+## API endpoints
 
+### Core & Health
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/api/health` | public | Health check → `{"status":"ok"}` |
-| GET | `/api/users/<id>/reviews` | required | Reviews + overall average/count (`?sort=`, `?rating=` filter the list) |
-| POST | `/api/reviews` | required | Submit a review for an ACCEPTED transaction |
-| GET | `/users/<id>/profile` | required (page) | Seller profile page (supports `?sort=`, `?rating=`) |
-| GET | `/api/admin/reports` | admin | US-05 — list all reports |
-| POST | `/api/admin/reports/<id>/remove` | admin | US-05 — remove listing (`status='removed'`) + resolve |
-| POST | `/api/admin/reports/<id>/dismiss` | admin | US-05 — resolve report, keep listing |
-| GET | `/api/admin/users` | admin | US-08 — list all users |
-| POST | `/api/admin/users/<id>/suspend` | admin | US-08 — suspend a non-admin user |
-| POST | `/api/admin/users/<id>/reinstate` | admin | US-08 — reinstate a suspended user |
-| POST | `/api/reports` | required | US-15 — report an inappropriate listing |
-| GET | `/api/reports/me` | required | US-18 — view your own submitted reports |
+
+### Auth & Profile (US-01, US-04)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/register` | public | US-01 — Student account registration |
+| POST | `/api/login` | public | US-01 — Login and start session |
+| POST | `/api/logout` | required | US-01 — End session |
+| GET | `/profile` | required | US-04 — View own profile |
+| GET | `/profile/<user_id>` | required | US-04 — View user profile (403 if not self) |
+
+### Listings (US-06, US-07)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/listings` | required | US-06 — Create a new listing |
+| PUT | `/api/listings/<id>` | required | US-07 — Edit own listing |
+| GET | `/api/listings` | public | View all active listings |
+| GET | `/api/listings/<id>` | public | View single listing details |
+
+### Offers & Transactions (US-02, US-03, US-12, US-13)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/offers` | required | US-02/03 — Submit price or swap offer |
+| GET | `/api/offers/listing/<id>` | required | US-12 — View pending offers (seller only) |
+| PUT | `/api/offers/<id>/accept` | required | US-13 — Accept offer + auto-reject others |
+
+### Reviews & Trust (US-09, US-10, US-19, US-20)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/api/users/<id>/reviews` | required | US-09 — Reviews + overall average/count |
+| POST | `/api/reviews` | required | US-10 — Submit review for ACCEPTED transaction |
+| GET | `/users/<id>/profile` | required | US-19 — Seller profile page |
+
+### Admin Management (US-08)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/api/admin/users` | admin | US-08 — List all users |
+| POST | `/api/admin/users/<id>/suspend` | admin | US-08 — Suspend a user |
+| POST | `/api/admin/users/<id>/reinstate` | admin | US-08 — Reinstate a user |
+
+### Reports (US-05, US-15, US-18)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/reports` | required | US-15 — Report inappropriate listing |
+| GET | `/api/reports/me` | required | US-18 — View your submitted reports |
+| GET | `/api/admin/reports` | admin | US-05 — List all reports (admin) |
+| POST | `/api/admin/reports/<id>/remove` | admin | US-05 — Remove listing + resolve |
+| POST | `/api/admin/reports/<id>/dismiss` | admin | US-05 — Dismiss report, keep listing |
 
 ---
 
