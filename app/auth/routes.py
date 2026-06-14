@@ -42,6 +42,36 @@ def _validate_register(data):
     return None, None
 
 
+def _check_existing_user(db, email, student_id):
+    """Check if email or student_id already exists. Return error or None."""
+    if db.execute('SELECT id FROM users WHERE email = ?',
+                  (email.strip().lower(),)).fetchone():
+        return 'An account with this email already exists.'
+    if db.execute('SELECT id FROM users WHERE student_id = ?',
+                  (student_id.strip(),)).fetchone():
+        return 'This Student ID is already registered.'
+    return None
+
+
+def _create_user_record(db, data, pw_hash):
+    """Insert new user record into database."""
+    db.execute(
+        'INSERT INTO users '
+        '(student_id, first_name, last_name, display_name, email, contact_number, password_hash) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (
+            data['student_id'].strip(),
+            data['first_name'].strip(),
+            data['last_name'].strip(),
+            data['display_name'].strip(),
+            data['email'].strip().lower(),
+            data['contact_number'].strip(),
+            pw_hash,
+        ),
+    )
+    db.commit()
+
+
 # ---------------------------------------------------------------------------
 # US-01: Registration
 # ---------------------------------------------------------------------------
@@ -60,33 +90,15 @@ def register():
 
     db = get_db()
 
-    if db.execute('SELECT id FROM users WHERE email = ?',
-                  (data['email'].strip().lower(),)).fetchone():
-        return jsonify({'error': 'An account with this email already exists.'}), 409
-
-    if db.execute('SELECT id FROM users WHERE student_id = ?',
-                  (data['student_id'].strip(),)).fetchone():
-        return jsonify({'error': 'This Student ID is already registered.'}), 409
+    existing_error = _check_existing_user(db, data['email'], data['student_id'])
+    if existing_error:
+        return jsonify({'error': existing_error}), 409
 
     pw_hash = bcrypt.hashpw(
         data['password'].encode('utf-8'), bcrypt.gensalt()
     ).decode('utf-8')
 
-    db.execute(
-        'INSERT INTO users '
-        '(student_id, first_name, last_name, display_name, email, contact_number, password_hash) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?)',
-        (
-            data['student_id'].strip(),
-            data['first_name'].strip(),
-            data['last_name'].strip(),
-            data['display_name'].strip(),
-            data['email'].strip().lower(),
-            data['contact_number'].strip(),
-            pw_hash,
-        ),
-    )
-    db.commit()
+    _create_user_record(db, data, pw_hash)
 
     return jsonify({'message': 'Account created successfully. Please log in.'}), 201
 
