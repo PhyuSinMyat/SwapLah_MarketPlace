@@ -1,220 +1,237 @@
-"""API tests — POST /api/reviews — US-19.
+"""API tests — POST /api/reviews (US-19 submit) — Sprint 2 test plan.
 
-TC IDs map 1:1 to AC1–AC10 from the wiki test plan.
-Test isolation: each test uses its own in-memory DB via the `app` fixture.
+TC-REV-001..010 map 1:1 to AC1..AC10 in the Sprint 2 wiki test plan.
+Each test isolates its own in-memory DB via the `app` fixture.
 """
-import pytest
 from tests.conftest import seed_user, seed_transaction, seed_review
 
 
-def _post(client, payload):
+def _post(client, payload=None):
+    if payload is None:
+        return client.post('/api/reviews')
     return client.post('/api/reviews', json=payload)
 
 
+def _seed_pair(app, status='ACCEPTED'):
+    """Seed buyer (id 1), seller (id 2) and transaction 1 between them."""
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        seed_user(db, 1, 'Buyer')
+        seed_user(db, 2, 'Seller')
+        seed_transaction(db, 1, buyer_id=1, seller_id=2, status=status)
+
+
 # ---------------------------------------------------------------------------
-# TC-REV-001: Buyer reviews seller on ACCEPTED transaction
+# TC-REV-001 (AC1): buyer reviews seller on an ACCEPTED transaction -> 201
 # ---------------------------------------------------------------------------
 
 def test_tc_rev_001_buyer_reviews_seller(auth_client, app):
-    """AC1: buyer submits a valid review → 201."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 4, 'comment': 'Good deal'})
+    _seed_pair(app)
+    resp = _post(auth_client, {'transaction_id': 1, 'rating': 5, 'comment': 'Great seller'})
     assert resp.status_code == 201
 
 
 # ---------------------------------------------------------------------------
-# TC-REV-002: Seller reviews buyer on ACCEPTED transaction
+# TC-REV-002 (AC2): seller reviews buyer, comment optional -> 201
 # ---------------------------------------------------------------------------
 
 def test_tc_rev_002_seller_reviews_buyer(app, client):
-    """AC1: seller submits a valid review → 201."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
+    _seed_pair(app)
     with client.session_transaction() as sess:
         sess['user_id'] = 2  # seller logs in
-
-    resp = _post(client, {'transaction_id': 1, 'rating': 5})
+    resp = _post(client, {'transaction_id': 1, 'rating': 4})  # no comment
     assert resp.status_code == 201
 
 
 # ---------------------------------------------------------------------------
-# TC-REV-003: PENDING transaction → 400
+# Integration (AC1/AC3): the offers epic finalises a deal as status='completed'
+# (app/offers/routes.py), NOT 'ACCEPTED'. A 'completed' transaction must be
+# reviewable, otherwise no real review could ever be submitted.
+# ---------------------------------------------------------------------------
+
+def test_us19_completed_transaction_is_reviewable(auth_client, app):
+    """A real accepted-offer transaction (status='completed') is reviewable -> 201."""
+    _seed_pair(app, status='completed')
+    resp = _post(auth_client, {'transaction_id': 1, 'rating': 5, 'comment': 'Real deal'})
+    assert resp.status_code == 201
+
+
+# ---------------------------------------------------------------------------
+# TC-REV-003 (AC3): review only allowed for ACCEPTED transactions -> 400
 # ---------------------------------------------------------------------------
 
 def test_tc_rev_003_pending_transaction_rejected(auth_client, app):
-    """AC3: transaction status PENDING → 400."""
+    _seed_pair(app, status='PENDING')
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 4}).status_code == 400
+
+
+def test_tc_rev_003_rejected_transaction_rejected(auth_client, app):
+    _seed_pair(app, status='REJECTED')
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 4}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# TC-REV-004 (AC4): only transaction participants can review -> 403
+# ---------------------------------------------------------------------------
+
+def test_tc_rev_004_non_participant_forbidden(app, client):
+    _seed_pair(app)
     with app.app_context():
         from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='PENDING')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 3})
-    assert resp.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# TC-REV-004: REJECTED transaction → 400
-# ---------------------------------------------------------------------------
-
-def test_tc_rev_004_rejected_transaction_rejected(auth_client, app):
-    """AC3: transaction status REJECTED → 400."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='REJECTED')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 3})
-    assert resp.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# TC-REV-005: Non-participant reviewer → 403
-# ---------------------------------------------------------------------------
-
-def test_tc_rev_005_non_participant_forbidden(app, client):
-    """AC4: user who is not buyer or seller → 403."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_user(db, 3, 'Stranger')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
+        seed_user(get_db(), 3, 'Stranger')
     with client.session_transaction() as sess:
-        sess['user_id'] = 3  # not a participant
-
-    resp = _post(client, {'transaction_id': 1, 'rating': 4})
-    assert resp.status_code == 403
+        sess['user_id'] = 3  # neither buyer nor seller
+    assert _post(client, {'transaction_id': 1, 'rating': 5}).status_code == 403
 
 
 # ---------------------------------------------------------------------------
-# TC-REV-006: Rating out of range → 400
+# TC-REV-005 (AC5): rating must be an integer 1-5; bad input -> 400
 # ---------------------------------------------------------------------------
 
-def test_tc_rev_006_rating_zero_invalid(auth_client, app):
-    """AC5: rating=0 → 400."""
+def test_tc_rev_005_rating_zero_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 0}).status_code == 400
+
+
+def test_tc_rev_005_rating_six_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 6}).status_code == 400
+
+
+def test_tc_rev_005_rating_float_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 3.5}).status_code == 400
+
+
+def test_tc_rev_005_rating_bool_invalid(auth_client, app):
+    """JSON `true` must not be stored as rating 1."""
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': True}).status_code == 400
+
+
+def test_tc_rev_005_missing_rating_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1}).status_code == 400
+
+
+def test_tc_rev_005_missing_transaction_id_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client, {'rating': 4}).status_code == 400
+
+
+def test_tc_rev_005_no_body_invalid(auth_client, app):
+    _seed_pair(app)
+    assert _post(auth_client).status_code == 400
+
+
+def test_tc_rev_005_non_string_comment_invalid(auth_client, app):
+    """A non-string comment is rejected with 400 (never a 500 from the DB layer)."""
+    _seed_pair(app)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 4,
+                               'comment': {'x': 1}}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# TC-REV-006 (AC6): duplicate review for the same transaction -> 409
+# ---------------------------------------------------------------------------
+
+def test_tc_rev_006_duplicate_review_conflict(auth_client, app):
+    _seed_pair(app)
+    with app.app_context():
+        from app.db import get_db
+        seed_review(get_db(), 1, reviewer_id=1, reviewee_id=2, rating=4)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 5}).status_code == 409
+
+
+def test_tc_rev_006_duplicate_race_falls_back_to_409(auth_client, app, monkeypatch):
+    """If a concurrent submit slips past the pre-check, the UNIQUE constraint
+    still yields 409 (never a 500)."""
+    _seed_pair(app)
+    with app.app_context():
+        from app.db import get_db
+        seed_review(get_db(), 1, reviewer_id=1, reviewee_id=2, rating=4)
+    # Simulate the race: force the pre-check to miss so we exercise the DB backstop.
+    import app.reviews.routes as routes_mod
+    monkeypatch.setattr(routes_mod, 'check_duplicate_review', lambda *a, **k: False)
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 5}).status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# TC-REV-007 (AC7): the submitted review is linked to the correct profile
+# ---------------------------------------------------------------------------
+
+def test_tc_rev_007_review_linked_to_correct_profile(auth_client, app):
+    _seed_pair(app)
+    created = _post(auth_client, {'transaction_id': 1, 'rating': 5, 'comment': 'Linked!'})
+    assert created.status_code == 201
+
+    # buyer(1) reviewed seller(2): it shows on seller 2's profile...
+    seller = auth_client.get('/api/users/2/reviews').get_json()
+    assert seller['review_count'] == 1
+    assert seller['reviews'][0]['rating'] == 5
+    assert seller['reviews'][0]['comment'] == 'Linked!'
+
+    # ...and NOT on the buyer's own profile.
+    buyer = auth_client.get('/api/users/1/reviews').get_json()
+    assert buyer['review_count'] == 0
+
+
+# ---------------------------------------------------------------------------
+# TC-REV-008 (AC8): average rating is computed correctly (1 dp) after submits
+# ---------------------------------------------------------------------------
+
+def test_tc_rev_008_average_rating_after_submissions(auth_client, app):
     with app.app_context():
         from app.db import get_db
         db = get_db()
         seed_user(db, 1, 'Buyer')
         seed_user(db, 2, 'Seller')
         seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
+        seed_transaction(db, 2, buyer_id=1, seller_id=2, status='ACCEPTED')
 
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 0})
-    assert resp.status_code == 400
+    assert _post(auth_client, {'transaction_id': 1, 'rating': 4}).status_code == 201
+    assert _post(auth_client, {'transaction_id': 2, 'rating': 5}).status_code == 201
+
+    summary = auth_client.get('/api/users/2/reviews').get_json()
+    assert summary['review_count'] == 2
+    assert summary['average_rating'] == 4.5  # (4 + 5) / 2, one decimal place
 
 
-def test_tc_rev_006_rating_six_invalid(auth_client, app):
-    """AC5: rating=6 → 400."""
+def test_tc_rev_008_average_half_up_rounding(auth_client, app):
+    """AC8: half-up rounding through submit+GET: [5,4,4] -> 4.3 (not 4.33/4.2)."""
     with app.app_context():
         from app.db import get_db
         db = get_db()
         seed_user(db, 1, 'Buyer')
         seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
+        for i in range(1, 4):
+            seed_transaction(db, i, buyer_id=1, seller_id=2, status='ACCEPTED')
 
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 6})
-    assert resp.status_code == 400
+    for txn, rating in ((1, 5), (2, 4), (3, 4)):
+        assert _post(auth_client, {'transaction_id': txn, 'rating': rating}).status_code == 201
 
-
-def test_tc_rev_006_rating_float_invalid(auth_client, app):
-    """AC5: rating=3.5 (float, not int) → 400."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 3.5})
-    assert resp.status_code == 400
-
-
-def test_tc_rev_006_rating_bool_invalid(auth_client, app):
-    """AC5: rating=true (JSON bool) must NOT be accepted as rating 1 → 400."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': True})
-    assert resp.status_code == 400
+    summary = auth_client.get('/api/users/2/reviews').get_json()
+    assert summary['review_count'] == 3
+    assert summary['average_rating'] == 4.3
 
 
 # ---------------------------------------------------------------------------
-# TC-REV-007: Comment is optional
-# ---------------------------------------------------------------------------
-
-def test_tc_rev_007_comment_is_optional(auth_client, app):
-    """AC6: review without comment field → 201."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 5})
-    assert resp.status_code == 201
-
-
-# ---------------------------------------------------------------------------
-# TC-REV-008: Duplicate review → 409
-# ---------------------------------------------------------------------------
-
-def test_tc_rev_008_duplicate_review_conflict(auth_client, app):
-    """AC7: submitting a second review for the same transaction → 409."""
-    with app.app_context():
-        from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-        seed_user(db, 2, 'Seller')
-        seed_transaction(db, 1, buyer_id=1, seller_id=2, status='ACCEPTED')
-        seed_review(db, 1, reviewer_id=1, reviewee_id=2, rating=4)
-
-    resp = _post(auth_client, {'transaction_id': 1, 'rating': 5})
-    assert resp.status_code == 409
-
-
-# ---------------------------------------------------------------------------
-# TC-REV-009: Unauthenticated → 401
+# TC-REV-009 (AC9): unauthenticated submission -> 401 with empty body
 # ---------------------------------------------------------------------------
 
 def test_tc_rev_009_unauthenticated_returns_401(client):
-    """AC8: no session → 401 with empty body."""
     resp = _post(client, {'transaction_id': 1, 'rating': 3})
     assert resp.status_code == 401
     assert resp.data == b''
 
 
 # ---------------------------------------------------------------------------
-# TC-REV-010: Non-existent transaction → 404
+# TC-REV-010 (AC10): non-existent transaction -> 404
 # ---------------------------------------------------------------------------
 
 def test_tc_rev_010_nonexistent_transaction(auth_client, app):
-    """AC9: transaction_id does not exist → 404."""
     with app.app_context():
         from app.db import get_db
-        db = get_db()
-        seed_user(db, 1, 'Buyer')
-
-    resp = _post(auth_client, {'transaction_id': 9999, 'rating': 3})
-    assert resp.status_code == 404
+        seed_user(get_db(), 1, 'Buyer')
+    assert _post(auth_client, {'transaction_id': 9999, 'rating': 3}).status_code == 404

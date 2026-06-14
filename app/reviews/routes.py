@@ -12,14 +12,30 @@ Auth pattern (match Bhargavi's existing behavior exactly):
 TODO before integrating: read app/auth.py to get the real session key
      and the login endpoint name.  Replace _current_user_id() and
      _page_auth_required() accordingly.
-TODO before integrating: confirm Phyu's transaction column names
-     (buyer_id, seller_id, status literal 'ACCEPTED').
+Integration: the offers epic records an accepted deal as
+     transactions.status='completed' (app/offers/routes.py:298); the reviews
+     test plan refers to it as 'ACCEPTED'. REVIEWABLE_STATUSES accepts both.
 """
+import sqlite3
+
 from flask import request, jsonify, session, redirect, render_template
 
 from app.db import get_db
 from . import reviews_bp
-from .utils import calculate_average_rating, parse_review_filters, sort_to_sql_direction
+from .utils import (
+    calculate_average_rating,
+    parse_review_filters,
+    sort_to_sql_direction,
+    validate_rating,
+    enforce_review_authorisation,
+    check_duplicate_review,
+)
+
+# A review is only allowed once a deal is finalised. The offers epic writes
+# transactions.status='completed'; the reviews test plan calls it 'ACCEPTED'.
+# Accept both (case-insensitive) so reviews work end-to-end against the real
+# offers flow while keeping the wiki/test contract valid.
+REVIEWABLE_STATUSES = frozenset({'completed', 'accepted'})
 
 
 # ---------------------------------------------------------------------------
@@ -71,8 +87,10 @@ def _fetch_reviews(db, seller_id, sort, rating):
     if rating is not None:
         base += ' AND r.rating = ?'
         params.append(rating)
-    # direction is either 'ASC' or 'DESC' — validated by parse_review_filters
-    base += f' ORDER BY r.created_at {direction}'
+    # direction is either 'ASC' or 'DESC' — validated by parse_review_filters.
+    # Tiebreak on id so reviews created in the same second have a stable order
+    # (created_at has 1-second resolution).
+    base += f' ORDER BY r.created_at {direction}, r.id {direction}'
     return db.execute(base, params).fetchall()
 
 
@@ -177,11 +195,11 @@ def _validate_submit_body(data):
         return 'transaction_id is required'
     if 'rating' not in data:
         return 'rating is required'
-    rating = data.get('rating')
-    # bool is a subclass of int — reject True/False explicitly so JSON
-    # `true` is never silently stored as rating 1.
-    if isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
+    if not validate_rating(data['rating']):
         return 'rating must be an integer between 1 and 5'
+    comment = data.get('comment')
+    if comment is not None and not isinstance(comment, str):
+        return 'comment must be a string'
     return None
 
 
@@ -192,41 +210,24 @@ def _get_transaction(db, transaction_id):
     ).fetchone()
 
 
-def _resolve_reviewee(transaction, reviewer_id):
-    """Return the other participant's id, or None if reviewer is not a participant."""
-    if reviewer_id == transaction['buyer_id']:
-        return transaction['seller_id']
-    if reviewer_id == transaction['seller_id']:
-        return transaction['buyer_id']
-    return None
-
-
-def _review_exists(db, transaction_id, reviewer_id):
-    row = db.execute(
-        'SELECT id FROM reviews WHERE transaction_id = ? AND reviewer_id = ?',
-        (transaction_id, reviewer_id),
-    ).fetchone()
-    return row is not None
-
-
 def _authorise_review(db, transaction_id, reviewer_id):
     """Validate transaction access for US-19. Returns (reviewee_id, error_tuple_or_None)."""
     transaction = _get_transaction(db, transaction_id)
     if not transaction:
         return None, (jsonify({'error': 'Transaction not found'}), 404)
-    if transaction['status'] != 'ACCEPTED':
+    if str(transaction['status']).lower() not in REVIEWABLE_STATUSES:
         return None, (jsonify({'error': 'Transaction is not completed'}), 400)
-    reviewee_id = _resolve_reviewee(transaction, reviewer_id)
+    reviewee_id = enforce_review_authorisation(transaction, reviewer_id)
     if reviewee_id is None:
         return None, (jsonify({'error': 'You are not a participant in this transaction'}), 403)
-    if _review_exists(db, transaction_id, reviewer_id):
+    if check_duplicate_review(db, transaction_id, reviewer_id):
         return None, (jsonify({'error': 'You have already reviewed this transaction'}), 409)
     return reviewee_id, None
 
 
 @reviews_bp.route('/api/reviews', methods=['POST'])
 def submit_review():
-    """US-19: submit a review for a completed (ACCEPTED) transaction."""
+    """US-19: submit a review for a finalised transaction ('completed'/'ACCEPTED')."""
     guard = _api_auth_required()
     if guard:
         return guard
@@ -243,12 +244,17 @@ def submit_review():
     if auth_err:
         return auth_err
 
-    db.execute(
-        'INSERT INTO reviews '
-        '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
-        'VALUES (?, ?, ?, ?, ?)',
-        (data['transaction_id'], reviewer_id, reviewee_id,
-         data['rating'], data.get('comment')),
-    )
-    db.commit()
+    try:
+        db.execute(
+            'INSERT INTO reviews '
+            '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
+            'VALUES (?, ?, ?, ?, ?)',
+            (data['transaction_id'], reviewer_id, reviewee_id,
+             data['rating'], data.get('comment')),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        # Backstop for a race that slips past check_duplicate_review (the
+        # UNIQUE(transaction_id, reviewer_id) constraint catches it).
+        return jsonify({'error': 'You have already reviewed this transaction'}), 409
     return jsonify({'message': 'Review submitted successfully'}), 201
