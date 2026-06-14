@@ -48,3 +48,42 @@ def parse_review_filters(args):
         return sort, int(rating_raw), None
 
     return sort, None, None
+
+
+# ---------------------------------------------------------------------------
+# Review submission helpers (US-19)
+# ---------------------------------------------------------------------------
+
+def validate_rating(rating):
+    """True if *rating* is an integer between 1 and 5 (US-19 AC5).
+
+    Rejects bool explicitly (``isinstance(True, int)`` is True in Python) and any
+    non-int such as a float, so JSON ``true`` / ``3.5`` are never stored as a rating.
+    """
+    return (
+        isinstance(rating, int)
+        and not isinstance(rating, bool)
+        and 1 <= rating <= 5
+    )
+
+
+def enforce_review_authorisation(transaction, reviewer_id):
+    """Return the reviewee's id if *reviewer_id* is a participant, else None (US-19 AC4).
+
+    A buyer reviews the seller and a seller reviews the buyer; the reviewee is the
+    other party. None means the reviewer is neither participant.
+    """
+    if reviewer_id == transaction['buyer_id']:
+        return transaction['seller_id']
+    if reviewer_id == transaction['seller_id']:
+        return transaction['buyer_id']
+    return None
+
+
+def check_duplicate_review(db, transaction_id, reviewer_id):
+    """True if *reviewer_id* has already reviewed *transaction_id* (US-19 AC6)."""
+    row = db.execute(
+        'SELECT 1 FROM reviews WHERE transaction_id = ? AND reviewer_id = ?',
+        (transaction_id, reviewer_id),
+    ).fetchone()
+    return row is not None
