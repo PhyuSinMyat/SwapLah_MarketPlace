@@ -104,6 +104,8 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/admin/users` | admin | US-08 — list all users |
 | POST | `/api/admin/users/<id>/suspend` | admin | US-08 — suspend a non-admin user |
 | POST | `/api/admin/users/<id>/reinstate` | admin | US-08 — reinstate a suspended user |
+| POST | `/api/reports` | required | US-15 — report an inappropriate listing |
+| GET | `/api/reports/me` | required | US-18 — view your own submitted reports |
 
 ---
 

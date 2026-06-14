@@ -1,19 +1,28 @@
-# Testing Log — Admin epic (US-05, US-08)
+# Testing Log — Admin + Reporting epics (US-05, US-08, US-15, US-18)
 
-**Branch:** `feat/admin` (off the real `origin/main`)
+**Branches:** `feat/admin` (Sprint 1: US-05/08) → `feat/reports-us15-us18`
+(Sprint 2: US-15/18, stacked on Sprint 1) — both off the real `origin/main`.
 **Test run:** 2026-06-13
 **Framework:** pytest 8.2.2 · pytest-cov 5.0.0 · Python 3.14.4 (Windows)
 **Lint:** `pylint app --rcfile=setup.cfg`
 
-## Result summary
+## Result summary (Sprint 2 — rebased onto current main, after Sprint 1 merged)
+
+Sprint 1 (US-05/08) is now merged into `main` (commit 3dae6c7). This branch
+(`feat/reports-us15-us18`) was rebased onto the current `main`, so it adds ONLY
+the reporting epic on top of the whole team's latest work.
 
 | Metric | Value |
 |--------|-------|
-| Total tests passed | **210** (180 existing team suite + **30 new admin epic**) |
+| Total tests passed | **275** (252 current-main team suite + **23 new reporting**) |
 | Tests failed | 0 |
-| UI (Selenium) | 2 skipped (no headless Chrome locally; stage still runs) |
-| Coverage (app) | **96%** (DoD ≥ 60%); `app/admin` **100%** |
-| pylint (app) | **9.97/10** (gate ≥ 7.0); `app/admin` alone **10.00/10** |
+| UI (Selenium) | skipped (no headless Chrome locally; stage still runs) |
+| Coverage (app) | **96%** (DoD ≥ 60%); `app/reports` **100%** |
+| pylint (app) | **10.00/10** (gate ≥ 7.0) |
+
+> The 252 current-main tests (auth, listings, offers incl. sprint-2, reviews,
+> admin) pass unchanged; the reporting epic is purely additive — it touches no
+> teammate code, so merging it cannot break their work.
 
 **Status:** ✅ ALL PASS. The existing auth/offers/listings/reviews suites are
 unaffected by the migration, the `admin_bp` registration, and the one-line
@@ -58,6 +67,41 @@ unaffected by the migration, the `admin_bp` registration, and the one-line
 | AC6 | Suspended user blocked next request (401) | `test_us08_ac6_suspended_user_blocked_next_request` | ✅ |
 | AC7 | Non-admin access blocked (403) | `test_us08_ac7_non_admin_access_blocked` | ✅ |
 | — | suspend/reinstate target only one user | `test_us08_suspend_reinstate_target_only_one_user` | ✅ |
+
+### US-15 — Report Inappropriate Listings (`POST /api/reports`)
+
+| AC | Description | Test | Result |
+|----|-------------|------|--------|
+| AC1 | Valid submission → 201, linked, PENDING | `test_us15_ac1_valid_report_returns_201` | ✅ |
+| AC1 | Report persisted + linked to reporter/listing | `test_us15_ac1_report_persisted_and_linked` | ✅ |
+| AC2 | Report appears in admin queue as PENDING | `test_us15_ac2_report_appears_in_admin_queue` | ✅ |
+| AC3 | Missing reason → 400 (name in error) | `test_us15_ac3_missing_reason_returns_400` | ✅ |
+| AC3 | Missing listing_id → 400 | `test_us15_ac3_missing_listing_id_returns_400` | ✅ |
+| AC3 | No report created on validation failure | `test_us15_ac3_no_report_created_on_validation_failure` | ✅ |
+| AC4 | Non-existent listing → 404 "Listing not found." | `test_us15_ac4_nonexistent_listing_returns_404` | ✅ |
+| AC4 | No report saved for non-existent listing | `test_us15_ac4_no_report_for_nonexistent_listing` | ✅ |
+| AC4 | Non-numeric listing_id → 404 (negative) | `test_us15_ac4_non_numeric_listing_id_returns_404` | ✅ |
+| AC5 | Invalid reason → 400 (exact message) | `test_us15_ac5_invalid_reason_returns_400` | ✅ |
+| AC6 | Cannot report own listing → 403 (exact message) | `test_us15_ac6_cannot_report_own_listing` | ✅ |
+| AC7 | Unauthenticated → 401, no report created | `test_us15_ac7_unauthenticated_returns_401` | ✅ |
+
+### US-18 — View My Submitted Reports (`GET /api/reports/me`)
+
+| AC | Description | Test | Result |
+|----|-------------|------|--------|
+| AC1 | Retrieves own reports → 200 | `test_us18_ac1_user_retrieves_own_reports` | ✅ |
+| AC1 | All required fields present | `test_us18_ac1_required_fields_present` | ✅ |
+| AC2 | Empty state with exact message | `test_us18_ac2_empty_state` | ✅ |
+| AC3 | RESOLVED status reflected | `test_us18_ac3_resolved_status_reflected` | ✅ |
+| AC3 | PENDING status reflected | `test_us18_ac3_pending_status_reflected` | ✅ |
+| AC4 | Cross-user isolation (only own reports) | `test_us18_ac4_other_users_reports_not_returned` | ✅ |
+| AC5 | Sorted by submitted_at descending | `test_us18_ac5_reports_sorted_descending` | ✅ |
+| AC6 | Unauthenticated → 401 | `test_us18_ac6_unauthenticated_returns_401` | ✅ |
+| AC6 | No report data when unauthenticated | `test_us18_ac6_no_report_data_when_unauthenticated` | ✅ |
+
+### Unit — reporting helpers (`app/reports/routes.py`)
+
+`test_serialize_report_shape_and_values`, `test_whitelist_contains_expected_reasons` — ✅.
 
 ### Unit — pure helpers (`app/admin/utils.py`)
 

@@ -161,14 +161,28 @@ def seed_account(db, user_id, email=None, display_name='User',
 
 
 def seed_report(db, report_id, listing_id, reporter_id, reason='Spam',
-                description='bad listing', status='PENDING'):
-    """Insert a report row."""
-    db.execute(
-        'INSERT INTO reports '
-        '(id, listing_id, reporter_id, reason, description, status) '
-        'VALUES (?, ?, ?, ?, ?, ?)',
-        (report_id, listing_id, reporter_id, reason, description, status),
-    )
+                description='bad listing', status='PENDING', submitted_at=None):
+    """Insert a report row (optionally with an explicit submitted_at).
+
+    Pass submitted_at (e.g. '2026-06-11 10:00:00') to control sort order in
+    US-18 tests — otherwise SQLite's CURRENT_TIMESTAMP has 1-second resolution
+    and rapid inserts share a timestamp.
+    """
+    if submitted_at is not None:
+        db.execute(
+            'INSERT INTO reports '
+            '(id, listing_id, reporter_id, reason, description, status, submitted_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (report_id, listing_id, reporter_id, reason, description, status,
+             submitted_at),
+        )
+    else:
+        db.execute(
+            'INSERT INTO reports '
+            '(id, listing_id, reporter_id, reason, description, status) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            (report_id, listing_id, reporter_id, reason, description, status),
+        )
     db.commit()
 
 
