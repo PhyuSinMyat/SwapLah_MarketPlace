@@ -138,7 +138,8 @@ def seed_review(db, txn_id, reviewer_id, reviewee_id, rating, comment=None,
 
 def seed_account(db, user_id, email=None, display_name='User',
                  password='password1', is_admin=0,
-                 account_status='active', student_id=None):
+                 account_status='active', student_id=None,
+                 first_name='First', last_name='Last'):
     """Insert a full users row including admin columns + a bcrypt password."""
     import bcrypt
     pw_hash = bcrypt.hashpw(
@@ -152,7 +153,7 @@ def seed_account(db, user_id, email=None, display_name='User',
         (
             user_id,
             student_id or f'24{user_id:04d}A',
-            'First', 'Last', display_name,
+            first_name, last_name, display_name,
             email or f'user{user_id}@mymail.nyp.edu.sg',
             '91234567', pw_hash, is_admin, account_status,
         ),

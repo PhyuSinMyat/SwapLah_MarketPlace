@@ -30,6 +30,9 @@ def create_app(test_config=None):
         SECRET_KEY=os.environ.get('SECRET_KEY', 'dev-only-key-change-me'),
         DATABASE=os.environ.get('DATABASE', 'swaplah.db'),
         UPLOAD_FOLDER=os.environ.get('UPLOAD_FOLDER', 'uploads'),
+        JWT_SECRET_KEY=os.environ.get('JWT_SECRET_KEY', 'dev-only-key-change-me'),
+        JWT_EXP_SECONDS=int(os.environ.get('JWT_EXP_SECONDS', 3600)),
+        INACTIVITY_TIMEOUT_SECONDS=int(os.environ.get('INACTIVITY_TIMEOUT_SECONDS', 1800)),
     )
 
     if test_config is not None:

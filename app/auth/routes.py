@@ -5,13 +5,19 @@ US-01  POST /api/login           — start session (200 on success)
 US-01  POST /api/logout          — end session
 US-04  GET  /profile             — own profile (must be logged in)
 US-04  GET  /profile/<user_id>   — own profile by explicit id (403 for others)
+US-31  POST /api/auth/login      — JWT login (parallel to the session login above)
+US-34  POST /api/auth/logout     — JWT logout, blacklists the token
+US-24  POST /api/auth/logout     — same route; also enforces 30-min inactivity timeout
+US-21  PUT  /api/users/profile   — update own display/contact details (JWT)
+US-21  PUT  /api/users/<user_id> — same, explicit id (403 if not the caller)
 """
 import re
 import bcrypt
-from flask import request, jsonify, session
+from flask import request, jsonify, session, g
 
 from app.db import get_db
 from . import auth_bp
+from .jwt_utils import generate_access_token, blacklist_token, require_jwt, start_session, end_session
 
 _NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
 
@@ -145,6 +151,162 @@ def logout():
     """US-01: End the current session."""
     session.clear()
     return jsonify({'message': 'Logged out successfully.'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-31 / US-34: JWT login and logout
+#
+# These are a separate, token-based auth flow that runs alongside the
+# session-based /api/login and /api/logout above. They do not touch
+# `session`, require_auth, or get_current_user_id.
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/api/auth/login', methods=['POST'])
+def jwt_login():
+    """US-31: Authenticate with NYP credentials and issue a JWT."""
+    data = request.get_json(silent=True) or {}
+
+    raw_email = data.get('email')
+    if raw_email is None or not str(raw_email).strip():
+        return jsonify({'message': 'Email is required.'}), 400
+    email = str(raw_email).strip().lower()
+
+    raw_password = data.get('password')
+    if raw_password is None or not str(raw_password):
+        return jsonify({'message': 'Password is required.'}), 400
+    password = str(raw_password)
+
+    if not _NYP_EMAIL_RE.match(email):
+        return jsonify({'message': 'Only NYP email addresses are allowed.'}), 400
+
+    db = get_db()
+    user = db.execute('SELECT * FROM users WHERE email = ?', (email,)).fetchone()
+
+    if not user or not bcrypt.checkpw(
+        password.encode('utf-8'), user['password_hash'].encode('utf-8')
+    ):
+        return jsonify({'message': 'Invalid email or password.'}), 401
+
+    if user['account_status'] == 'suspended':
+        return jsonify({
+            'message': 'Your account has been suspended. Please contact the administrator.'
+        }), 403
+
+    token, jti, _expires_at = generate_access_token(user)
+    start_session(jti, user['id'])
+
+    return jsonify({
+        'message': 'Login successful',
+        'access_token': token,
+        'user': {
+            'user_id': user['id'],
+            'name': user['display_name'],
+            'email': user['email'],
+        },
+    }), 200
+
+
+@auth_bp.route('/api/auth/logout', methods=['POST'])
+@require_jwt
+def jwt_logout():
+    """US-34/US-24: Invalidate the current JWT by blacklisting its jti and
+    ending its tracked session (require_jwt already rejects it if it had
+    gone idle past the inactivity timeout)."""
+    payload = g.jwt_payload
+    blacklist_token(payload['jti'], payload['user_id'], payload['exp'])
+    end_session(payload['jti'])
+    return jsonify({'message': 'Logout successful.'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-21: Update own profile (JWT)
+# ---------------------------------------------------------------------------
+
+_IMMUTABLE_IDENTITY_FIELDS = ('email', 'student_id')
+_OTHER_IMMUTABLE_FIELDS = ('user_id', 'role', 'created_at', 'password', 'password_hash')
+_CONTACT_NUMBER_RE = re.compile(r'^[89]\d{7}$')
+
+
+def _reject_immutable_fields(data):
+    """Return a 403 error message if *data* tries to touch an identity field."""
+    if any(field in data for field in _IMMUTABLE_IDENTITY_FIELDS):
+        return 'Email and Student ID cannot be modified.'
+    for field in _OTHER_IMMUTABLE_FIELDS:
+        if field in data:
+            return f'{field} cannot be modified.'
+    return None
+
+
+def _validate_profile_update(data):
+    """Return (error_message, http_status) or (None, None) if valid."""
+    display_name = str(data.get('display_name', '')).strip()
+    if not display_name:
+        return 'Display Name is required.', 400
+    if len(display_name) > 50:
+        return 'Display Name must not exceed 50 characters.', 400
+
+    contact_number = str(data.get('contact_number', '')).strip()
+    if not _CONTACT_NUMBER_RE.match(contact_number):
+        return 'Invalid contact number.', 400
+
+    for field, label in (('first_name', 'First Name'), ('last_name', 'Last Name')):
+        if field in data and not str(data[field]).strip():
+            return f'{label} is required.', 400
+
+    return None, None
+
+
+def _apply_profile_update(db, user_id, data):
+    """Update the editable columns present in *data* for *user_id*."""
+    fields = {
+        'display_name': str(data['display_name']).strip(),
+        'contact_number': str(data['contact_number']).strip(),
+    }
+    for field in ('first_name', 'last_name'):
+        if field in data:
+            fields[field] = str(data[field]).strip()
+
+    set_clause = ', '.join(f'{column} = ?' for column in fields)
+    db.execute(
+        f'UPDATE users SET {set_clause} WHERE id = ?',
+        (*fields.values(), user_id),
+    )
+    db.commit()
+
+
+@auth_bp.route('/api/users/profile', methods=['PUT'])
+@auth_bp.route('/api/users/<int:user_id>', methods=['PUT'])
+@require_jwt
+def update_profile(user_id=None):
+    """US-21: Update the caller's own display/contact details."""
+    target_user_id = user_id if user_id is not None else g.jwt_payload['user_id']
+
+    if target_user_id != g.jwt_payload['user_id']:
+        return jsonify({'message': 'You are not authorised to update this profile.'}), 403
+
+    data = request.get_json(silent=True) or {}
+
+    immutable_error = _reject_immutable_fields(data)
+    if immutable_error:
+        return jsonify({'message': immutable_error}), 403
+
+    error, status = _validate_profile_update(data)
+    if error:
+        return jsonify({'message': error}), status
+
+    db = get_db()
+    _apply_profile_update(db, target_user_id, data)
+
+    updated = db.execute(
+        'SELECT display_name, first_name, last_name, contact_number '
+        'FROM users WHERE id = ?',
+        (target_user_id,),
+    ).fetchone()
+
+    return jsonify({
+        'message': 'Profile updated successfully.',
+        'user': dict(updated),
+    }), 200
 
 
 # ---------------------------------------------------------------------------
