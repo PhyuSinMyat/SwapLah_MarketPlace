@@ -5,13 +5,16 @@ US-01  POST /api/login           — start session (200 on success)
 US-01  POST /api/logout          — end session
 US-04  GET  /profile             — own profile (must be logged in)
 US-04  GET  /profile/<user_id>   — own profile by explicit id (403 for others)
+US-31  POST /api/auth/login      — JWT login (parallel to the session login above)
+US-34  POST /api/auth/logout     — JWT logout, blacklists the token
 """
 import re
 import bcrypt
-from flask import request, jsonify, session
+from flask import request, jsonify, session, g
 
 from app.db import get_db
 from . import auth_bp
+from .jwt_utils import generate_access_token, blacklist_token, require_jwt
 
 _NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
 
@@ -145,6 +148,67 @@ def logout():
     """US-01: End the current session."""
     session.clear()
     return jsonify({'message': 'Logged out successfully.'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-31 / US-34: JWT login and logout
+#
+# These are a separate, token-based auth flow that runs alongside the
+# session-based /api/login and /api/logout above. They do not touch
+# `session`, require_auth, or get_current_user_id.
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/api/auth/login', methods=['POST'])
+def jwt_login():
+    """US-31: Authenticate with NYP credentials and issue a JWT."""
+    data = request.get_json(silent=True) or {}
+
+    raw_email = data.get('email')
+    if raw_email is None or not str(raw_email).strip():
+        return jsonify({'message': 'Email is required.'}), 400
+    email = str(raw_email).strip().lower()
+
+    raw_password = data.get('password')
+    if raw_password is None or not str(raw_password):
+        return jsonify({'message': 'Password is required.'}), 400
+    password = str(raw_password)
+
+    if not _NYP_EMAIL_RE.match(email):
+        return jsonify({'message': 'Only NYP email addresses are allowed.'}), 400
+
+    db = get_db()
+    user = db.execute('SELECT * FROM users WHERE email = ?', (email,)).fetchone()
+
+    if not user or not bcrypt.checkpw(
+        password.encode('utf-8'), user['password_hash'].encode('utf-8')
+    ):
+        return jsonify({'message': 'Invalid email or password.'}), 401
+
+    if user['account_status'] == 'suspended':
+        return jsonify({
+            'message': 'Your account has been suspended. Please contact the administrator.'
+        }), 403
+
+    token, _jti, _expires_at = generate_access_token(user)
+
+    return jsonify({
+        'message': 'Login successful',
+        'access_token': token,
+        'user': {
+            'user_id': user['id'],
+            'name': user['display_name'],
+            'email': user['email'],
+        },
+    }), 200
+
+
+@auth_bp.route('/api/auth/logout', methods=['POST'])
+@require_jwt
+def jwt_logout():
+    """US-34: Invalidate the current JWT by blacklisting its jti."""
+    payload = g.jwt_payload
+    blacklist_token(payload['jti'], payload['user_id'], payload['exp'])
+    return jsonify({'message': 'Logout successful.'}), 200
 
 
 # ---------------------------------------------------------------------------
