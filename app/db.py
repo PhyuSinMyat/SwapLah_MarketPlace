@@ -204,6 +204,23 @@ def _create_token_blacklist_table(db):
     """)
 
 
+def _create_active_sessions_table(db):
+    """Tracks per-token last activity for the 30-min inactivity timeout (US-24).
+
+    One row per live JWT (keyed by jti). require_jwt bumps last_activity_at
+    on every authenticated request; if a token goes idle past the configured
+    timeout, the row is deleted and the jti is blacklisted so it can't be
+    replayed even though its signature/exp are still technically valid.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS active_sessions (
+            jti              TEXT PRIMARY KEY,
+            user_id          INTEGER NOT NULL REFERENCES users(id),
+            last_activity_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 def init_db():
     """Create all tables (idempotent — uses IF NOT EXISTS)."""
     db = get_db()
@@ -213,6 +230,7 @@ def init_db():
     _migrate_admin_columns(db)
     _create_reports_table(db)
     _create_token_blacklist_table(db)
+    _create_active_sessions_table(db)
     db.commit()
 
 

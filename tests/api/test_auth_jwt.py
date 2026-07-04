@@ -198,3 +198,119 @@ def test_logout_records_blacklist_row(app, client):
             'SELECT user_id FROM token_blacklist'
         ).fetchone()
     assert row['user_id'] == 1
+
+
+# ---------------------------------------------------------------------------
+# US-24: 30-minute inactivity timeout, no-cache headers
+# ---------------------------------------------------------------------------
+
+def _decoded_jti(app, token):
+    with app.app_context():
+        return jwt.decode(token, app.config['JWT_SECRET_KEY'], algorithms=['HS256'])['jti']
+
+
+def test_login_creates_active_session_row(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    jti = _decoded_jti(app, token)
+    with app.app_context():
+        row = get_db().execute(
+            'SELECT user_id FROM active_sessions WHERE jti = ?', (jti,)
+        ).fetchone()
+    assert row['user_id'] == 1
+
+
+def test_logout_removes_active_session_row(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    jti = _decoded_jti(app, token)
+    client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+    with app.app_context():
+        row = get_db().execute(
+            'SELECT 1 FROM active_sessions WHERE jti = ?', (jti,)
+        ).fetchone()
+    assert row is None
+
+
+def test_logout_after_30min_inactivity_returns_401(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    jti = _decoded_jti(app, token)
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "UPDATE active_sessions SET last_activity_at = datetime('now', '-31 minutes') "
+            'WHERE jti = ?', (jti,),
+        )
+        db.commit()
+
+    resp = client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+    assert resp.status_code == 401
+    assert resp.get_json()['message'] == 'Token has expired.'
+
+
+def test_idle_token_is_blacklisted_and_session_dropped(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    jti = _decoded_jti(app, token)
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "UPDATE active_sessions SET last_activity_at = datetime('now', '-31 minutes') "
+            'WHERE jti = ?', (jti,),
+        )
+        db.commit()
+
+    client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+
+    with app.app_context():
+        db = get_db()
+        blacklisted = db.execute(
+            'SELECT 1 FROM token_blacklist WHERE jti = ?', (jti,)
+        ).fetchone()
+        session_row = db.execute(
+            'SELECT 1 FROM active_sessions WHERE jti = ?', (jti,)
+        ).fetchone()
+    assert blacklisted is not None
+    assert session_row is None
+
+
+def test_activity_within_timeout_keeps_session_alive(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    jti = _decoded_jti(app, token)
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "UPDATE active_sessions SET last_activity_at = datetime('now', '-10 minutes') "
+            'WHERE jti = ?', (jti,),
+        )
+        db.commit()
+
+    resp = client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+    assert resp.status_code == 200
+
+
+def test_token_without_tracked_session_returns_401(app, client):
+    """A structurally valid JWT whose jti was never registered (e.g. crafted
+    outside the login flow) must be rejected — no active_sessions row means
+    there is nothing to prove the session is still alive."""
+    _seed(app)
+    with app.app_context():
+        payload = {
+            'user_id': 1, 'email': EMAIL, 'role': 'student', 'jti': 'never-issued',
+            'iat': 0, 'exp': 9999999999,
+        }
+        token = jwt.encode(payload, app.config['JWT_SECRET_KEY'], algorithm='HS256')
+    resp = client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+    assert resp.status_code == 401
+
+
+def test_protected_response_has_no_cache_headers(app, client):
+    _seed(app)
+    token = _login(client).get_json()['access_token']
+    resp = client.post('/api/auth/logout', headers={'Authorization': f'Bearer {token}'})
+    cache_control = resp.headers.get('Cache-Control', '')
+    assert 'no-store' in cache_control
+    assert 'no-cache' in cache_control
+    assert resp.headers.get('Pragma') == 'no-cache'
