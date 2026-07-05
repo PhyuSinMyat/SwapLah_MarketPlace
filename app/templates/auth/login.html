@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% block title %}Login | SwapLah{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-5 auth-card">
+    <h1 class="h3 mb-4">Log in to SwapLah</h1>
+
+    <div id="login-notice" class="alert alert-info d-none" role="alert"></div>
+    <div id="login-error" class="alert alert-danger d-none" role="alert"></div>
+
+    <form id="login-form" novalidate>
+      <div class="mb-3">
+        <label for="email" class="form-label">NYP Email</label>
+        <input type="email" class="form-control" id="email" name="email" required
+               placeholder="you@mymail.nyp.edu.sg" autocomplete="username">
+      </div>
+      <div class="mb-3">
+        <label for="password" class="form-label">Password</label>
+        <input type="password" class="form-control" id="password" name="password" required
+               autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn btn-primary w-100" id="login-submit">Log in</button>
+    </form>
+
+    <p class="mt-3 text-center">
+      Don't have an account? <a href="/register">Register here</a>
+    </p>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const params = new URLSearchParams(window.location.search);
+    const notice = document.getElementById('login-notice');
+    const noticeText = params.get('message')
+      || (params.get('registered') ? 'Account created successfully. Please log in.' : null);
+    if (noticeText) {
+      notice.textContent = noticeText;
+      notice.classList.remove('d-none');
+    }
+
+    document.getElementById('login-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const errorBox = document.getElementById('login-error');
+      errorBox.classList.add('d-none');
+      const submitBtn = document.getElementById('login-submit');
+      submitBtn.disabled = true;
+
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+
+      try {
+        // 1) Session cookie — protects page routes (/dashboard, /account, ...).
+        const sessionResp = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const sessionBody = await sessionResp.json().catch(() => ({}));
+        if (!sessionResp.ok) {
+          errorBox.textContent = sessionBody.error || 'Invalid email or password.';
+          errorBox.classList.remove('d-none');
+          submitBtn.disabled = false;
+          return;
+        }
+
+        // 2) JWT — required by the profile-update endpoint (US-21).
+        const jwtResp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const jwtBody = await jwtResp.json().catch(() => ({}));
+        if (jwtResp.ok && jwtBody.access_token) {
+          window.SwapLahAuth.setToken(jwtBody.access_token);
+        }
+
+        window.location.href = '/dashboard';
+      } catch (err) {
+        errorBox.textContent = 'Could not reach the server. Please try again.';
+        errorBox.classList.remove('d-none');
+        submitBtn.disabled = false;
+      }
+    });
+  })();
+</script>
+{% endblock %}

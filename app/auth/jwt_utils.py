@@ -46,6 +46,7 @@ def _extract_bearer_token():
 
 
 def is_blacklisted(jti):
+    """Return True if *jti* has been revoked (see blacklist_token below)."""
     db = get_db()
     row = db.execute(
         'SELECT 1 FROM token_blacklist WHERE jti = ?', (jti,)
