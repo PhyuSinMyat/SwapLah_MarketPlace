@@ -12,7 +12,7 @@ both the browser form and API/test clients.
 """
 import os
 
-from flask import request, jsonify, session, current_app
+from flask import request, jsonify, session, current_app, render_template
 from werkzeug.utils import secure_filename
 
 from app.db import get_db
@@ -22,7 +22,10 @@ from .validators import (
     validate_edit,
     normalize_price,
     validate_category,
+    validate_sort,
     EDITABLE_FIELDS,
+    SORT_CLAUSES,
+    DEFAULT_SORT,
 )
 
 
@@ -94,20 +97,31 @@ def _build_listing_payload(row):
 
 
 # ---------------------------------------------------------------------------
-# US-16 + US-17  GET /api/listings
+# Browse page (frontend for US-16/US-17/US-26/US-27)
 # ---------------------------------------------------------------------------
 
-@listings_bp.route('/api/listings', methods=['GET'])
-def list_listings():
-    """US-16/US-17: search and filter public listings."""
-    search_term = (request.args.get('search') or '').strip()
-    category = (request.args.get('category') or '').strip()
+@listings_bp.route('/listings', methods=['GET'])
+def browse_page():
+    """Server-rendered marketplace page. All data is loaded client-side from
+    GET /api/listings, so sort (US-27) and delete (US-26) reuse the same API
+    the tests exercise. current_user_id lets the page show a Delete button only
+    on the viewer's own listings (the API still enforces ownership)."""
+    return render_template(
+        'listings/browse.html',
+        current_user_id=_current_user_id(),
+    )
 
-    if category:
-        err = validate_category(category)
-        if err:
-            return jsonify({'error': err}), 400
 
+# ---------------------------------------------------------------------------
+# US-16 + US-17 + US-27  GET /api/listings
+# ---------------------------------------------------------------------------
+
+def _build_list_query(category, search_term, sort):
+    """Build the (query, params) pair for a filtered/sorted listings read.
+
+    The ORDER BY clause is looked up from SORT_CLAUSES by key, so the caller's
+    raw sort value never touches the SQL string — only whitelisted clauses do.
+    """
     query = (
         'SELECT id, seller_id, title, description, price, category, condition, '
         'image, created_at, updated_at '
@@ -125,8 +139,27 @@ def list_listings():
         like_term = f'%{search_term.lower()}%'
         params.extend([like_term, like_term])
 
-    query += ' ORDER BY created_at DESC, id DESC'
+    query += ' ORDER BY ' + SORT_CLAUSES[sort or DEFAULT_SORT]
+    return query, params
 
+
+@listings_bp.route('/api/listings', methods=['GET'])
+def list_listings():
+    """US-16/US-17 search+filter and US-27 sort public listings."""
+    search_term = (request.args.get('search') or '').strip()
+    category = (request.args.get('category') or '').strip()
+    sort = (request.args.get('sort') or '').strip()
+
+    if category:
+        err = validate_category(category)
+        if err:
+            return jsonify({'error': err}), 400
+
+    err = validate_sort(sort)
+    if err:
+        return jsonify({'error': err}), 400
+
+    query, params = _build_list_query(category, search_term, sort)
     rows = get_db().execute(query, params).fetchall()
     return jsonify([_build_listing_payload(row) for row in rows]), 200
 
@@ -214,3 +247,38 @@ def edit_listing(listing_id):
     _apply_updates(db, listing_id, data)
     db.commit()
     return jsonify({'message': 'Listing updated'}), 200
+
+
+# ---------------------------------------------------------------------------
+# US-26  DELETE /api/listings/<listing_id>
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/api/listings/<int:listing_id>', methods=['DELETE'])
+def delete_listing(listing_id):
+    """US-26: soft-delete a listing you own. Returns 200 on success.
+
+    Soft delete flips status to 'deleted' rather than removing the row, so the
+    listing drops out of every public read (list_listings only returns
+    status='active') while history/foreign keys stay intact (AC1, AC2). An
+    already-deleted listing is treated as gone → 404 (AC4).
+    """
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    listing = db.execute(
+        'SELECT id, seller_id, status FROM listings WHERE id = ?', (listing_id,)
+    ).fetchone()
+    if not listing or listing['status'] == 'deleted':
+        return jsonify({'error': 'Listing not found'}), 404
+    if listing['seller_id'] != _current_user_id():
+        return jsonify({'error': 'You do not own this listing'}), 403
+
+    db.execute(
+        "UPDATE listings SET status = 'deleted', updated_at = CURRENT_TIMESTAMP "
+        'WHERE id = ?',
+        (listing_id,),
+    )
+    db.commit()
+    return jsonify({'message': 'Listing deleted'}), 200
