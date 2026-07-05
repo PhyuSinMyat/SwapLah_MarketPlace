@@ -13,11 +13,13 @@ US-21  PUT  /api/users/<user_id> — same, explicit id (403 if not the caller)
 """
 import re
 import bcrypt
-from flask import request, jsonify, session, g
+from flask import request, jsonify, session, g, render_template, redirect
 
 from app.db import get_db
 from . import auth_bp
-from .jwt_utils import generate_access_token, blacklist_token, require_jwt, start_session, end_session
+from .jwt_utils import (
+    generate_access_token, blacklist_token, require_jwt, start_session, end_session,
+)
 
 _NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
 
@@ -346,6 +348,56 @@ def profile(user_id=None):
         'email': user['email'],
         'contact_number': user['contact_number'],
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# Page routes (server-rendered frontend) — US-01, US-04, US-21, US-24
+#
+# These serve the HTML pages that drive the JSON endpoints above. Page auth
+# uses the same session cookie as /api/login (matching the pattern other
+# blueprints already rely on — see app/reviews/routes.py's _page_auth_required,
+# which redirects to this exact '/login' path).
+# ---------------------------------------------------------------------------
+
+@auth_bp.route('/register', methods=['GET'])
+def register_page():
+    """US-01: registration form. Already-logged-in users skip to the dashboard."""
+    if session.get('user_id'):
+        return redirect('/dashboard')
+    return render_template('auth/register.html')
+
+
+@auth_bp.route('/login', methods=['GET'])
+def login_page():
+    """US-01: login form. Already-logged-in users skip to the dashboard."""
+    if session.get('user_id'):
+        return redirect('/dashboard')
+    return render_template('auth/login.html')
+
+
+@auth_bp.route('/dashboard', methods=['GET'])
+def dashboard():
+    """US-24: landing page after login; the protected page Selenium drives."""
+    if not session.get('user_id'):
+        return redirect('/login')
+    db = get_db()
+    user = db.execute(
+        'SELECT display_name FROM users WHERE id = ?', (session['user_id'],)
+    ).fetchone()
+    return render_template(
+        'dashboard.html',
+        display_name=user['display_name'] if user else '',
+        protected=True,
+    )
+
+
+@auth_bp.route('/account', methods=['GET'])
+def account_page():
+    """US-04 (view) + US-21 (update) own profile. Data is loaded/saved via JS
+    against the existing /profile and /api/users/profile JSON endpoints."""
+    if not session.get('user_id'):
+        return redirect('/login')
+    return render_template('auth/account.html', protected=True)
 
 
 # ---------------------------------------------------------------------------
