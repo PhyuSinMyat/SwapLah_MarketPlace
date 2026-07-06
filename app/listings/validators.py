@@ -29,6 +29,20 @@ REQUIRED_CREATE_FIELDS = ('title', 'description', 'price', 'category', 'conditio
 # Fields a seller may change when editing (US-07 — image is not editable here).
 EDITABLE_FIELDS = ('title', 'description', 'price', 'category', 'condition')
 
+# Accepted sort options (US-27). Each maps to a safe ORDER BY clause built only
+# from these fixed strings — the caller's raw ?sort= value is NEVER interpolated
+# into SQL, so this stays injection-safe. A stable tie-breaker on id keeps the
+# order deterministic when two rows share a price/timestamp.
+SORT_CLAUSES = {
+    'price_asc': 'price ASC, id DESC',
+    'price_desc': 'price DESC, id DESC',
+    'date_desc': 'created_at DESC, id DESC',
+    'date_asc': 'created_at ASC, id ASC',
+}
+
+# Order used when no ?sort= is supplied — newest first (matches US-16 behaviour).
+DEFAULT_SORT = 'date_desc'
+
 
 def _is_blank(value):
     """True if value is None or an empty/whitespace-only string."""
@@ -48,6 +62,20 @@ def validate_condition(value):
     """Return an error if condition is not in the accepted list, else None."""
     if value not in VALID_CONDITIONS:
         return 'condition must be one of: ' + ', '.join(VALID_CONDITIONS)
+    return None
+
+
+def validate_sort(value):
+    """Return an error if *value* is not a supported sort option, else None (US-27).
+
+    Blank/omitted is acceptable — the caller falls back to DEFAULT_SORT. Any
+    non-empty value that is not a known key is rejected with the valid options
+    listed (US-27/AC4).
+    """
+    if not value:
+        return None
+    if value not in SORT_CLAUSES:
+        return 'sort must be one of: ' + ', '.join(SORT_CLAUSES)
     return None
 
 

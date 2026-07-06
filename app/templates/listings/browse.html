@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browse Listings | SwapLah</title>
+  <link rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <style>
+    .listing-img { height: 160px; object-fit: cover; background: #f1f3f5; }
+    .card-title  { font-size: 1rem; }
+  </style>
+</head>
+<body>
+  {# ── Navigation placeholder — integrate with team's base template ── #}
+  <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom">
+    <div class="container">
+      <a class="navbar-brand fw-bold" href="/">SwapLah</a>
+      <span class="navbar-text">Marketplace</span>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <h1 class="h3 mb-4">Browse Listings</h1>
+
+    {# ── US-16 search, US-17 category filter, US-27 sort controls ── #}
+    <form id="controls" class="row g-2 mb-4" onsubmit="return false;">
+      <div class="col-12 col-md">
+        <input id="search" type="search" class="form-control"
+               placeholder="Search title or description…">
+      </div>
+      <div class="col-auto">
+        <select id="category" class="form-select">
+          <option value="">All categories</option>
+          <option>Textbooks</option>
+          <option>Electronics</option>
+          <option>Furniture</option>
+          <option>Clothing</option>
+          <option>Stationery</option>
+          <option>Lab Equipment</option>
+          <option>Others</option>
+        </select>
+      </div>
+      {# ── US-27 AC1–AC3: sort dropdown ── #}
+      <div class="col-auto">
+        <select id="sort" class="form-select">
+          <option value="date_desc">Newest first</option>
+          <option value="date_asc">Oldest first</option>
+          <option value="price_asc">Price: low to high</option>
+          <option value="price_desc">Price: high to low</option>
+        </select>
+      </div>
+    </form>
+
+    <div id="status" class="text-muted mb-3"></div>
+    <div id="grid" class="row g-3"></div>
+  </main>
+
+  <script>
+    // The logged-in user's id (null when signed out). Used only to decide which
+    // cards show a Delete button — the DELETE API still enforces ownership (403).
+    const CURRENT_USER_ID = {{ current_user_id | tojson }};
+
+    const grid = document.getElementById('grid');
+    const statusEl = document.getElementById('status');
+    const controls = ['search', 'category', 'sort'].map(id => document.getElementById(id));
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
+    function cardHtml(listing) {
+      const owned = CURRENT_USER_ID !== null && listing.seller_id === CURRENT_USER_ID;
+      const deleteBtn = owned
+        ? `<button class="btn btn-outline-danger btn-sm mt-2"
+                   onclick="deleteListing(${listing.id})">Delete</button>`
+        : '';
+      return `
+        <div class="col-6 col-md-4 col-lg-3" id="listing-${listing.id}">
+          <div class="card h-100">
+            <div class="listing-img d-flex align-items-center justify-content-center text-muted small">
+              ${escapeHtml(listing.image || 'No image')}
+            </div>
+            <div class="card-body">
+              <h2 class="card-title">${escapeHtml(listing.title)}</h2>
+              <p class="mb-1 fw-bold">$${Number(listing.price).toFixed(2)}</p>
+              <p class="text-muted small mb-0">${escapeHtml(listing.category)}
+                · ${escapeHtml(listing.condition)}</p>
+              ${deleteBtn}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    async function loadListings() {
+      const params = new URLSearchParams();
+      const search = document.getElementById('search').value.trim();
+      const category = document.getElementById('category').value;
+      const sort = document.getElementById('sort').value;
+      if (search) params.set('search', search);
+      if (category) params.set('category', category);
+      if (sort) params.set('sort', sort);
+
+      statusEl.textContent = 'Loading…';
+      const resp = await fetch('/api/listings?' + params.toString());
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        statusEl.textContent = body.error || 'Failed to load listings.';
+        grid.innerHTML = '';
+        return;
+      }
+      const listings = await resp.json();
+      statusEl.textContent = listings.length
+        ? `${listings.length} listing(s)`
+        : 'No listings match your filters.';
+      grid.innerHTML = listings.map(cardHtml).join('');
+    }
+
+    // ── US-26: soft-delete a listing the viewer owns ──
+    async function deleteListing(id) {
+      if (!confirm('Delete this listing? It will no longer appear on the marketplace.')) {
+        return;
+      }
+      const resp = await fetch('/api/listings/' + id, { method: 'DELETE' });
+      if (resp.ok) {
+        document.getElementById('listing-' + id)?.remove();
+      } else if (resp.status === 401) {
+        alert('Please log in to delete your listing.');
+      } else if (resp.status === 403) {
+        alert('You can only delete your own listings.');
+      } else {
+        alert('Could not delete the listing. Please try again.');
+      }
+    }
+
+    controls.forEach(el => el.addEventListener('change', loadListings));
+    document.getElementById('search').addEventListener('input', debounce(loadListings, 300));
+
+    function debounce(fn, ms) {
+      let timer;
+      return (...args) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn(...args), ms);
+      };
+    }
+
+    loadListings();
+  </script>
+</body>
+</html>

@@ -6,11 +6,13 @@ These tests cover pure validation helpers used by listing create/edit routes.
 from app.listings.validators import (
     VALID_CATEGORIES,
     VALID_CONDITIONS,
+    SORT_CLAUSES,
     normalize_price,
     validate_category,
     validate_condition,
     validate_create,
     validate_edit,
+    validate_sort,
 )
 
 
@@ -116,3 +118,30 @@ def test_validate_edit_rejects_invalid_condition():
 
 def test_validate_edit_accepts_partial_update():
     assert validate_edit({'price': '20'}) is None
+
+
+# ---------------------------------------------------------------------------
+# US-27 — validate_sort
+# ---------------------------------------------------------------------------
+
+def test_validate_sort_accepts_each_known_option():
+    for option in SORT_CLAUSES:
+        assert validate_sort(option) is None
+
+
+def test_validate_sort_treats_blank_as_default_ok():
+    assert validate_sort('') is None
+    assert validate_sort(None) is None
+
+
+def test_validate_sort_rejects_unknown_value():
+    err = validate_sort('cheapest')
+    assert err is not None
+    for option in SORT_CLAUSES:
+        assert option in err
+
+
+def test_sort_clauses_never_contain_semicolons():
+    # Guard against accidental SQL injection surface in the whitelist itself.
+    for clause in SORT_CLAUSES.values():
+        assert ';' not in clause
