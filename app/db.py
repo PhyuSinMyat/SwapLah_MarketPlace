@@ -149,6 +149,21 @@ def _create_listings_table(db):
     """)
 
 
+def _migrate_listings_columns(db):
+    """Add the soft-delete flag to the listings table (US-36).
+
+    The listings table predates US-36, so `is_deleted` is added here rather
+    than in the CREATE TABLE. A soft-deleted listing keeps every original
+    column value and is simply flagged is_deleted=1, so its record survives
+    for transaction history (US-36 AC4) and admin oversight (US-36 AC5).
+    ALTER ... ADD COLUMN with a constant default backfills existing rows
+    (is_deleted=0). Idempotent: only adds the column when it is missing.
+    """
+    existing = {row['name'] for row in db.execute('PRAGMA table_info(listings)').fetchall()}
+    if 'is_deleted' not in existing:
+        db.execute('ALTER TABLE listings ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0')
+
+
 def _migrate_admin_columns(db):
     """Add the Admin epic's columns to the users table (US-08).
 
@@ -227,6 +242,7 @@ def init_db():
     _create_stub_tables(db)
     _create_reviews_table(db)
     _create_listings_table(db)
+    _migrate_listings_columns(db)
     _migrate_admin_columns(db)
     _create_reports_table(db)
     _create_token_blacklist_table(db)

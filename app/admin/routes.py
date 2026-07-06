@@ -147,6 +147,49 @@ def dismiss_report(report_id):
 
 
 # ---------------------------------------------------------------------------
+# US-36 — Admin oversight of soft-deleted listings (AC5)
+# ---------------------------------------------------------------------------
+
+def _fetch_all_listings(db):
+    """Return every listing, including soft-deleted ones, newest first.
+
+    Unlike the public GET /api/listings (which hides is_deleted=1 rows), this
+    admin view exposes deleted listings so an administrator retains oversight
+    of records that have dropped out of the marketplace (US-36 AC5). Every
+    original column value is preserved by the soft delete (US-36 AC1).
+    """
+    rows = db.execute(
+        'SELECT id, seller_id, title, description, price, category, condition, '
+        '       image, status, is_deleted, created_at, updated_at '
+        'FROM listings ORDER BY created_at DESC, id DESC'
+    ).fetchall()
+    return [
+        {
+            'id': r['id'],
+            'seller_id': r['seller_id'],
+            'title': r['title'],
+            'description': r['description'],
+            'price': r['price'],
+            'category': r['category'],
+            'condition': r['condition'],
+            'image': r['image'],
+            'status': r['status'],
+            'is_deleted': bool(r['is_deleted']),
+            'created_at': r['created_at'],
+            'updated_at': r['updated_at'],
+        }
+        for r in rows
+    ]
+
+
+@admin_bp.route('/api/admin/listings', methods=['GET'])
+@admin_required
+def list_all_listings():
+    """US-36 AC5: list every listing (including soft-deleted) for admin oversight."""
+    return jsonify({'listings': _fetch_all_listings(get_db())}), 200
+
+
+# ---------------------------------------------------------------------------
 # US-08 — Admin Suspend User
 # ---------------------------------------------------------------------------
 

@@ -12,7 +12,10 @@ both the browser form and API/test clients.
 """
 import os
 
-from flask import request, jsonify, session, current_app, render_template
+from flask import (
+    request, jsonify, session, current_app, render_template,
+    redirect, send_from_directory, abort,
+)
 from werkzeug.utils import secure_filename
 
 from app.db import get_db
@@ -22,10 +25,13 @@ from .validators import (
     validate_edit,
     normalize_price,
     validate_category,
+    validate_condition,
     validate_sort,
     EDITABLE_FIELDS,
     SORT_CLAUSES,
     DEFAULT_SORT,
+    VALID_CATEGORIES,
+    VALID_CONDITIONS,
 )
 
 
@@ -97,42 +103,112 @@ def _build_listing_payload(row):
 
 
 # ---------------------------------------------------------------------------
-# Browse page (frontend for US-16/US-17/US-26/US-27)
+# Page routes (server-rendered frontend for the Listings epic)
+#
+# Page auth uses the same session cookie as the JSON API above (matching the
+# pattern the rest of the app relies on — see app/auth/routes.py). Pages that
+# require a login redirect to '/login' when signed out.
 # ---------------------------------------------------------------------------
 
 @listings_bp.route('/listings', methods=['GET'])
 def browse_page():
-    """Server-rendered marketplace page. All data is loaded client-side from
-    GET /api/listings, so sort (US-27) and delete (US-26) reuse the same API
-    the tests exercise. current_user_id lets the page show a Delete button only
-    on the viewer's own listings (the API still enforces ownership)."""
+    """Server-rendered marketplace page (US-16/US-17/US-26/US-27). All data is
+    loaded client-side from GET /api/listings, so sort (US-27) and delete
+    (US-26) reuse the same API the tests exercise. current_user_id lets the page
+    show Edit/Delete buttons only on the viewer's own listings (the API still
+    enforces ownership)."""
     return render_template(
         'listings/browse.html',
         current_user_id=_current_user_id(),
     )
 
 
+@listings_bp.route('/listings/new', methods=['GET'])
+def create_page():
+    """US-06: create-listing form. The form POSTs multipart/form-data (so it can
+    carry an uploaded image) to POST /api/listings via JS."""
+    if not _current_user_id():
+        return redirect('/login')
+    return render_template(
+        'listings/create.html',
+        categories=VALID_CATEGORIES,
+        conditions=VALID_CONDITIONS,
+        protected=True,
+    )
+
+
+@listings_bp.route('/listings/<int:listing_id>/edit', methods=['GET'])
+def edit_page(listing_id):
+    """US-07: edit-listing form, pre-filled from the listing's current values.
+
+    Ownership is checked here so a non-owner never even sees the form; the PUT
+    API still re-checks ownership (403) as the real guard.
+    """
+    user_id = _current_user_id()
+    if not user_id:
+        return redirect('/login')
+
+    db = get_db()
+    row = db.execute(
+        'SELECT id, seller_id, title, description, price, category, condition, '
+        'image, status, created_at, updated_at FROM listings WHERE id = ?',
+        (listing_id,),
+    ).fetchone()
+
+    if not row or row['status'] != 'active':
+        abort(404)
+    if row['seller_id'] != user_id:
+        abort(403)
+
+    return render_template(
+        'listings/edit.html',
+        listing=_build_listing_payload(row),
+        categories=VALID_CATEGORIES,
+        conditions=VALID_CONDITIONS,
+        protected=True,
+    )
+
+
+@listings_bp.route('/uploads/<path:filename>', methods=['GET'])
+def uploaded_image(filename):
+    """Serve an image a seller uploaded when creating a listing (US-06/AC1).
+
+    Files live in UPLOAD_FOLDER (outside Flask's static dir), so they need an
+    explicit route. send_from_directory guards against path traversal.
+    """
+    upload_dir = os.path.abspath(current_app.config['UPLOAD_FOLDER'])
+    return send_from_directory(upload_dir, filename)
+
+
 # ---------------------------------------------------------------------------
 # US-16 + US-17 + US-27  GET /api/listings
 # ---------------------------------------------------------------------------
 
-def _build_list_query(category, search_term, sort):
+def _build_list_query(category, condition, search_term, sort):
     """Build the (query, params) pair for a filtered/sorted listings read.
 
     The ORDER BY clause is looked up from SORT_CLAUSES by key, so the caller's
     raw sort value never touches the SQL string — only whitelisted clauses do.
+
+    Soft-deleted listings (US-36: is_deleted = 1) are excluded from every public
+    read so buyers never see them (US-36 AC2). Category and condition are
+    independent filters (US-37) — either, both, or neither may be applied.
     """
     query = (
         'SELECT id, seller_id, title, description, price, category, condition, '
         'image, created_at, updated_at '
         'FROM listings '
-        "WHERE status = 'active'"
+        "WHERE status = 'active' AND is_deleted = 0"
     )
     params = []
 
     if category:
         query += ' AND category = ?'
         params.append(category)
+
+    if condition:
+        query += ' AND condition = ?'
+        params.append(condition)
 
     if search_term:
         query += ' AND (LOWER(title) LIKE ? OR LOWER(description) LIKE ?)'
@@ -145,9 +221,10 @@ def _build_list_query(category, search_term, sort):
 
 @listings_bp.route('/api/listings', methods=['GET'])
 def list_listings():
-    """US-16/US-17 search+filter and US-27 sort public listings."""
+    """US-16/US-17 search+filter, US-27 sort, US-37 condition filter (public)."""
     search_term = (request.args.get('search') or '').strip()
     category = (request.args.get('category') or '').strip()
+    condition = (request.args.get('condition') or '').strip()
     sort = (request.args.get('sort') or '').strip()
 
     if category:
@@ -155,11 +232,16 @@ def list_listings():
         if err:
             return jsonify({'error': err}), 400
 
+    if condition:
+        err = validate_condition(condition)
+        if err:
+            return jsonify({'error': err}), 400
+
     err = validate_sort(sort)
     if err:
         return jsonify({'error': err}), 400
 
-    query, params = _build_list_query(category, search_term, sort)
+    query, params = _build_list_query(category, condition, search_term, sort)
     rows = get_db().execute(query, params).fetchall()
     return jsonify([_build_listing_payload(row) for row in rows]), 200
 
@@ -255,12 +337,16 @@ def edit_listing(listing_id):
 
 @listings_bp.route('/api/listings/<int:listing_id>', methods=['DELETE'])
 def delete_listing(listing_id):
-    """US-26: soft-delete a listing you own. Returns 200 on success.
+    """US-26 / US-36: soft-delete a listing you own. Returns 200 on success.
 
-    Soft delete flips status to 'deleted' rather than removing the row, so the
-    listing drops out of every public read (list_listings only returns
-    status='active') while history/foreign keys stay intact (AC1, AC2). An
-    already-deleted listing is treated as gone → 404 (AC4).
+    Soft delete flags the row is_deleted=1 (US-36 AC1) rather than removing it,
+    so every original column value is preserved for transaction history
+    (US-36 AC4) and admin oversight (US-36 AC5). The listing drops out of every
+    public read (list_listings filters is_deleted=0) so buyers no longer see it
+    (US-36 AC2). status is also set to 'deleted' to keep the US-26 contract.
+
+    A duplicate delete is prevented: an already-deleted listing is treated as
+    gone → 404, so the second request is a no-op (US-36 AC3 / US-26 AC4).
     """
     guard = _api_auth_required()
     if guard:
@@ -268,16 +354,18 @@ def delete_listing(listing_id):
 
     db = get_db()
     listing = db.execute(
-        'SELECT id, seller_id, status FROM listings WHERE id = ?', (listing_id,)
+        'SELECT id, seller_id, status, is_deleted FROM listings WHERE id = ?',
+        (listing_id,),
     ).fetchone()
-    if not listing or listing['status'] == 'deleted':
+    # Already soft-deleted (via is_deleted flag or legacy status) → treat as gone.
+    if not listing or listing['is_deleted'] or listing['status'] == 'deleted':
         return jsonify({'error': 'Listing not found'}), 404
     if listing['seller_id'] != _current_user_id():
         return jsonify({'error': 'You do not own this listing'}), 403
 
     db.execute(
-        "UPDATE listings SET status = 'deleted', updated_at = CURRENT_TIMESTAMP "
-        'WHERE id = ?',
+        "UPDATE listings SET is_deleted = 1, status = 'deleted', "
+        'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         (listing_id,),
     )
     db.commit()
