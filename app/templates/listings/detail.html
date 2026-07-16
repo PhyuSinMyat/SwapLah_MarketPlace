@@ -23,6 +23,9 @@
 {# ── Generic error state ── #}
 <div id="error" class="alert alert-danger d-none" role="alert"></div>
 
+{# ── Report confirmation ── #}
+<div id="report-success" class="alert alert-success d-none" role="alert"></div>
+
 {# ── Listing details (AC1) ── #}
 <div id="detail" class="row g-4 d-none">
   <div class="col-12 col-lg-7">
@@ -52,15 +55,59 @@
         <p class="mb-0"><strong>Contact:</strong> <span id="s-contact"></span></p>
       </div>
     </div>
+
+    {# ── Report inappropriate listing (US-15). Hidden for the owner. ── #}
+    <button id="report-btn" type="button" class="btn btn-outline-danger btn-sm mt-3 d-none"
+            data-bs-toggle="modal" data-bs-target="#reportModal">
+      &#9873; Report this listing
+    </button>
+  </div>
+</div>
+
+{# ── Report modal (US-15): Reason dropdown + Description ── #}
+<div class="modal fade" id="reportModal" tabindex="-1" aria-labelledby="reportModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="reportModalLabel">Report Listing</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="report-form" novalidate>
+        <div class="modal-body">
+          <div id="report-error" class="alert alert-danger d-none" role="alert"></div>
+          <div class="mb-3">
+            <label for="report-reason" class="form-label">Reason</label>
+            <select id="report-reason" class="form-select" required>
+              <option value="" selected disabled>Choose a reason…</option>
+              <option>Spam</option>
+              <option>Inappropriate Content</option>
+              <option>Fraud</option>
+              <option>Misleading Information</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label for="report-description" class="form-label">Description</label>
+            <textarea id="report-description" class="form-control" rows="4" required
+                      placeholder="Tell us what's wrong with this listing…"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger" id="report-submit">Submit report</button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Listing id injected by the server (URL segment). Parsed from a JSON string
-  // so the value drops in without tripping the editor's JS parser on the braces.
+  // Listing id + current user id injected by the server. Parsed from JSON
+  // strings so the values drop in without tripping the editor's JS parser.
   const LISTING_ID = JSON.parse('{{ listing_id | tojson | safe }}');
+  const CURRENT_USER_ID = JSON.parse('{{ current_user_id | tojson | safe }}');
 
   function escapeHtml(text) {
     const div = document.createElement('div');
@@ -116,9 +163,61 @@
       emailEl.removeAttribute('href');
     }
 
+    // Show the Report button only to a signed-in user who is not the seller
+    // (the API rejects reporting your own listing with 403).
+    if (CURRENT_USER_ID !== null && listing.seller_id !== CURRENT_USER_ID) {
+      document.getElementById('report-btn').classList.remove('d-none');
+    }
+
     hide('loading');
     show('detail');
   }
+
+  // ── US-15: submit an inappropriate-listing report ──
+  const reportForm = document.getElementById('report-form');
+  reportForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errBox = document.getElementById('report-error');
+    const submitBtn = document.getElementById('report-submit');
+    errBox.classList.add('d-none');
+
+    const reason = document.getElementById('report-reason').value;
+    const description = document.getElementById('report-description').value.trim();
+    if (!reason || !description) {
+      errBox.textContent = 'Please choose a reason and add a description.';
+      errBox.classList.remove('d-none');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    try {
+      const resp = await fetch('/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listing_id: LISTING_ID, reason, description }),
+      });
+      if (resp.status === 401) { window.location.href = '/login'; return; }
+
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        errBox.textContent = body.error || 'Could not submit your report.';
+        errBox.classList.remove('d-none');
+        submitBtn.disabled = false;
+        return;
+      }
+
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('reportModal')).hide();
+      reportForm.reset();
+      submitBtn.disabled = false;
+      const ok = document.getElementById('report-success');
+      ok.textContent = body.message || 'Report submitted. Thank you.';
+      ok.classList.remove('d-none');
+    } catch (err) {
+      errBox.textContent = 'Could not reach the server. Please try again.';
+      errBox.classList.remove('d-none');
+      submitBtn.disabled = false;
+    }
+  });
 
   async function loadListing() {
     let resp;
