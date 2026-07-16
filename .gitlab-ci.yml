@@ -54,10 +54,27 @@ api-test:
 
 ui-test:
   stage: test
-  # Selenium tests are skipped until the dev server + login flow are wired
-  # (see tests/ui/*.py). The job still runs so the stage exists in the pipeline.
+  # A real login/dashboard/account frontend now exists (see app/templates/),
+  # so tests/ui/*.py run against an actual dev server instead of only
+  # skipping. Chrome + a matching driver come from the base image below;
+  # tests still skip cleanly (not fail) if either is somehow unavailable.
+  image: python:3.11
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install -r requirements.txt
+    - apt-get update -qq && apt-get install -y -qq chromium chromium-driver
+    - export PATH="/usr/lib/chromium-browser:$PATH"
+  variables:
+    SECRET_KEY: "ci-ui-test-secret"
+    DATABASE: "ui_test.db"
   script:
+    # Run without the debug reloader (no second process to lose track of) so
+    # $! reliably identifies the process actually holding the port.
+    - python -c "from app import create_app; create_app().run(host='0.0.0.0', port=5000)" &
+    - SERVER_PID=$!
+    - for i in $(seq 1 30); do curl -sf http://localhost:5000/api/health && break; sleep 1; done
     - pytest tests/ui --no-cov -v
+    - kill $SERVER_PID
 
 coverage:
   stage: test

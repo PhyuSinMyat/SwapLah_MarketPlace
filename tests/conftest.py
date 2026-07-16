@@ -87,20 +87,23 @@ def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED'):
 def seed_listing(db, listing_id, seller_id, title='Test Item',
                  description='A gently used test item', price=10.0,
                  category='Textbooks', condition='Good', image='item.jpg',
-                 status='active', timestamp='2020-01-01 00:00:00'):
+                 status='active', timestamp='2020-01-01 00:00:00', is_deleted=0):
     """Insert a listing row directly (bypasses route logic for test setup).
 
     *timestamp* seeds both created_at and updated_at to a fixed time in the
     past so US-07/AC2 can assert that an edit bumps updated_at to a newer value
     (CURRENT_TIMESTAMP only has 1-second resolution).
+
+    *is_deleted* (US-36) seeds the soft-delete flag so tests can set up an
+    already-deleted listing without going through the DELETE route.
     """
     db.execute(
         'INSERT INTO listings '
         '(id, seller_id, title, description, price, category, condition, '
-        'image, status, created_at, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'image, status, created_at, updated_at, is_deleted) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (listing_id, seller_id, title, description, price, category, condition,
-         image, status, timestamp, timestamp),
+         image, status, timestamp, timestamp, is_deleted),
     )
     db.commit()
 

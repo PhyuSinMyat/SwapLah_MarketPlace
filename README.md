@@ -36,7 +36,8 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20)
 │   ├── admin/                Admin Management epic (US-08)
 │   ├── reports/              Reports epic (US-05/15/18)
-│   └── templates/            Jinja2 templates
+│   ├── templates/            Jinja2 templates (base.html, auth/, dashboard.html, reviews/)
+│   └── static/               CSS + shared client-side JS (auth.js)
 ├── tests/
 │   ├── unit/                 Pure-logic unit tests
 │   ├── api/                  Endpoint tests (positive + negative)
@@ -100,7 +101,7 @@ Test functions are named after wiki test-case IDs for traceability
 |--------|----------|------|-------------|
 | GET | `/api/health` | public | Health check → `{"status":"ok"}` |
 
-### Auth & Profile (US-01, US-04)
+### Auth & Profile (US-01, US-04, US-21, US-24, US-31, US-34)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/register` | public | US-01 — Student account registration |
@@ -108,6 +109,17 @@ Test functions are named after wiki test-case IDs for traceability
 | POST | `/api/logout` | required | US-01 — End session |
 | GET | `/profile` | required | US-04 — View own profile |
 | GET | `/profile/<user_id>` | required | US-04 — View user profile (403 if not self) |
+| POST | `/api/auth/login` | public | US-31 — JWT login (used by the profile-update flow) |
+| POST | `/api/auth/logout` | JWT | US-34/US-24 — Blacklist the JWT + end its tracked session |
+| PUT | `/api/users/profile` | JWT | US-21 — Update own display name / names / contact number |
+
+### Auth pages (server-rendered)
+| Method | Route | Auth | Description |
+|--------|-------|------|-------------|
+| GET | `/register` | public | Registration form → `POST /api/register` |
+| GET | `/login` | public | Login form → `POST /api/login` + `/api/auth/login` |
+| GET | `/dashboard` | session | Post-login landing page; hosts the Logout button |
+| GET | `/account` | session | View/update own profile (US-04 view + US-21 update) |
 
 ### Listings (US-06, US-07)
 | Method | Endpoint | Auth | Description |
