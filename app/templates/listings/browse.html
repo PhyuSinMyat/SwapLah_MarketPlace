@@ -9,9 +9,11 @@
   <style>
     .listing-img { height: 160px; object-fit: cover; background: #f1f3f5; }
     .card-title  { font-size: 1rem; }
+    .listing-link .card { transition: box-shadow .15s ease-in-out; }
+    .listing-link:hover .card { box-shadow: 0 .25rem .75rem rgba(0,0,0,.12); }
   </style>
 </head>
-<body>
+<body data-current-user-id="{{ current_user_id | tojson }}">
   {# ── Navigation placeholder — integrate with team's base template ── #}
   <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom">
     <div class="container">
@@ -54,15 +56,32 @@
 
     <div id="status" class="text-muted mb-3"></div>
     <div id="grid" class="row g-3"></div>
+
+    {# ── US-47/AC4: empty state ── #}
+    <div id="empty" class="text-center text-muted py-5 d-none">
+      <div class="display-6 mb-2">🛒</div>
+      <p class="mb-0" id="empty-msg">No listings are currently available.</p>
+    </div>
+
+    {# ── US-47/AC2: pagination controls (hidden when only one page) ── #}
+    <nav aria-label="Listings pages">
+      <ul id="pagination" class="pagination justify-content-center mt-4"></ul>
+    </nav>
   </main>
 
   <script>
-    // The logged-in user's id (null when signed out). Used only to decide which
-    // cards show a Delete button — the DELETE API still enforces ownership (403).
-    const CURRENT_USER_ID = {{ current_user_id | tojson }};
+    // The logged-in user's id (null when signed out). Injected by the server via
+    // a body data attribute so this script stays valid JS. Used only to decide
+    // which cards show a Delete button — the DELETE API still enforces ownership.
+    const CURRENT_USER_ID = JSON.parse(document.body.dataset.currentUserId);
+
+    const PER_PAGE = 10;            // US-47/AC2: 10 listings per page
+    let currentPage = 1;
 
     const grid = document.getElementById('grid');
     const statusEl = document.getElementById('status');
+    const emptyEl = document.getElementById('empty');
+    const paginationEl = document.getElementById('pagination');
     const controls = ['search', 'category', 'sort'].map(id => document.getElementById(id));
 
     function escapeHtml(text) {
@@ -71,27 +90,69 @@
       return div.innerHTML;
     }
 
+    function formatDate(value) {
+      if (!value) return '';
+      const d = new Date(value.replace(' ', 'T') + 'Z');
+      return isNaN(d) ? '' : d.toLocaleDateString();
+    }
+
     function cardHtml(listing) {
       const owned = CURRENT_USER_ID !== null && listing.seller_id === CURRENT_USER_ID;
       const deleteBtn = owned
         ? `<button class="btn btn-outline-danger btn-sm mt-2"
-                   onclick="deleteListing(${listing.id})">Delete</button>`
+                   onclick="event.preventDefault(); event.stopPropagation(); deleteListing(${listing.id})">Delete</button>`
         : '';
+      const imgSrc = listing.image ? '/uploads/' + encodeURIComponent(listing.image) : '';
+      const imgHtml = imgSrc
+        ? `<img src="${imgSrc}" class="listing-img w-100" alt="${escapeHtml(listing.title)}"
+                onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+           <div class="listing-img align-items-center justify-content-center text-muted small" style="display:none;">No image</div>`
+        : `<div class="listing-img d-flex align-items-center justify-content-center text-muted small">No image</div>`;
+      const dateHtml = listing.created_at
+        ? `<p class="text-muted small mb-0">${escapeHtml(formatDate(listing.created_at))}</p>`
+        : '';
+      // ── US-47/AC1: whole card links to the Listing Details page ──
       return `
         <div class="col-6 col-md-4 col-lg-3" id="listing-${listing.id}">
-          <div class="card h-100">
-            <div class="listing-img d-flex align-items-center justify-content-center text-muted small">
-              ${escapeHtml(listing.image || 'No image')}
+          <a href="/listings/${listing.id}" class="listing-link text-decoration-none text-dark">
+            <div class="card h-100">
+              ${imgHtml}
+              <div class="card-body">
+                <h2 class="card-title">${escapeHtml(listing.title)}</h2>
+                <p class="mb-1 fw-bold">$${Number(listing.price).toFixed(2)}</p>
+                <p class="text-muted small mb-1">${escapeHtml(listing.category)}
+                  · ${escapeHtml(listing.condition)}</p>
+                ${dateHtml}
+                ${deleteBtn}
+              </div>
             </div>
-            <div class="card-body">
-              <h2 class="card-title">${escapeHtml(listing.title)}</h2>
-              <p class="mb-1 fw-bold">$${Number(listing.price).toFixed(2)}</p>
-              <p class="text-muted small mb-0">${escapeHtml(listing.category)}
-                · ${escapeHtml(listing.condition)}</p>
-              ${deleteBtn}
-            </div>
-          </div>
+          </a>
         </div>`;
+    }
+
+    function hasActiveFilters() {
+      return document.getElementById('search').value.trim() !== ''
+        || document.getElementById('category').value !== '';
+    }
+
+    // ── US-47/AC2: build Previous | 1 2 3 … | Next controls ──
+    function renderPagination(page, pages) {
+      if (pages <= 1) { paginationEl.innerHTML = ''; return; }
+      const item = (label, target, { disabled = false, active = false } = {}) =>
+        `<li class="page-item ${disabled ? 'disabled' : ''} ${active ? 'active' : ''}">
+           <button class="page-link" ${disabled ? 'tabindex="-1"' : ''}
+                   onclick="goToPage(${target})">${label}</button>
+         </li>`;
+      let html = item('Previous', page - 1, { disabled: page <= 1 });
+      for (let p = 1; p <= pages; p++) html += item(p, p, { active: p === page });
+      html += item('Next', page + 1, { disabled: page >= pages });
+      paginationEl.innerHTML = html;
+    }
+
+    function goToPage(page) {
+      currentPage = page;
+      loadListings();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     async function loadListings() {
@@ -102,6 +163,8 @@
       if (search) params.set('search', search);
       if (category) params.set('category', category);
       if (sort) params.set('sort', sort);
+      params.set('page', currentPage);
+      params.set('limit', PER_PAGE);
 
       statusEl.textContent = 'Loading…';
       const resp = await fetch('/api/listings?' + params.toString());
@@ -109,13 +172,29 @@
         const body = await resp.json().catch(() => ({}));
         statusEl.textContent = body.error || 'Failed to load listings.';
         grid.innerHTML = '';
+        paginationEl.innerHTML = '';
+        emptyEl.classList.add('d-none');
         return;
       }
-      const listings = await resp.json();
-      statusEl.textContent = listings.length
-        ? `${listings.length} listing(s)`
-        : 'No listings match your filters.';
+
+      const { listings, total, page, pages } = await resp.json();
+      currentPage = page;
+
+      if (total === 0) {
+        grid.innerHTML = '';
+        statusEl.textContent = '';
+        paginationEl.innerHTML = '';
+        document.getElementById('empty-msg').textContent = hasActiveFilters()
+          ? 'No listings match your filters.'
+          : 'No listings are currently available.';
+        emptyEl.classList.remove('d-none');
+        return;
+      }
+
+      emptyEl.classList.add('d-none');
+      statusEl.textContent = `${total} listing(s) · page ${page} of ${pages}`;
       grid.innerHTML = listings.map(cardHtml).join('');
+      renderPagination(page, pages);
     }
 
     // ── US-26: soft-delete a listing the viewer owns ──
@@ -125,7 +204,7 @@
       }
       const resp = await fetch('/api/listings/' + id, { method: 'DELETE' });
       if (resp.ok) {
-        document.getElementById('listing-' + id)?.remove();
+        loadListings();  // refresh so counts and pagination stay correct
       } else if (resp.status === 401) {
         alert('Please log in to delete your listing.');
       } else if (resp.status === 403) {
@@ -135,8 +214,10 @@
       }
     }
 
-    controls.forEach(el => el.addEventListener('change', loadListings));
-    document.getElementById('search').addEventListener('input', debounce(loadListings, 300));
+    // Changing any filter/sort returns to the first page (US-47).
+    function reloadFromFirstPage() { currentPage = 1; loadListings(); }
+    controls.forEach(el => el.addEventListener('change', reloadFromFirstPage));
+    document.getElementById('search').addEventListener('input', debounce(reloadFromFirstPage, 300));
 
     function debounce(fn, ms) {
       let timer;

@@ -1,18 +1,27 @@
 """Route handlers for the Listings epic.
 
-US-06  POST /api/listings              — create a listing
-US-07  PUT  /api/listings/<listing_id> — edit a listing you own
+US-06  POST   /api/listings               — create a listing
+US-07  PUT    /api/listings/<listing_id>  — edit a listing you own
+US-26  DELETE /api/listings/<listing_id>  — soft-delete a listing you own
+US-16/17/27 + US-47  GET /api/listings    — browse/search/filter/sort/paginate
+US-46  GET    /api/listings/<listing_id>  — full detail (with seller info)
+US-46  GET    /listings/<listing_id>      — detail page (login required)
 
 Auth pattern matches the rest of the app (see app/reviews/routes.py):
   API endpoints → 401 with an empty body when unauthenticated.
+  Page routes   → redirect to /login when unauthenticated.
 
 A create request may arrive as JSON (with an `image` reference string) or as
 multipart/form-data (with an uploaded image file), so the same endpoint serves
 both the browser form and API/test clients.
 """
 import os
+from math import ceil
 
-from flask import request, jsonify, session, current_app, render_template
+from flask import (
+    request, jsonify, session, current_app, render_template,
+    redirect, send_from_directory,
+)
 from werkzeug.utils import secure_filename
 
 from app.db import get_db
@@ -96,18 +105,66 @@ def _build_listing_payload(row):
     }
 
 
+def _build_detail_payload(row):
+    """US-46: list payload plus the seller's public contact details.
+
+    The row is expected to carry the joined users columns (display_name, email,
+    contact_number) alongside the listing columns.
+    """
+    payload = _build_listing_payload(row)
+    payload['seller'] = {
+        'display_name': row['display_name'],
+        'email': row['email'],
+        'contact_number': row['contact_number'],
+    }
+    return payload
+
+
 # ---------------------------------------------------------------------------
-# Browse page (frontend for US-16/US-17/US-26/US-27)
+# Uploaded image files
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/uploads/<path:filename>', methods=['GET'])
+def uploaded_image(filename):
+    """Serve a stored listing image from UPLOAD_FOLDER.
+
+    Listing rows store only the image filename (see create_listing); the browse
+    and detail pages reference the file through this route as /uploads/<name>.
+    """
+    return send_from_directory(current_app.config['UPLOAD_FOLDER'], filename)
+
+
+# ---------------------------------------------------------------------------
+# Browse page (frontend for US-16/US-17/US-26/US-27 + US-47)
 # ---------------------------------------------------------------------------
 
 @listings_bp.route('/listings', methods=['GET'])
 def browse_page():
     """Server-rendered marketplace page. All data is loaded client-side from
-    GET /api/listings, so sort (US-27) and delete (US-26) reuse the same API
-    the tests exercise. current_user_id lets the page show a Delete button only
-    on the viewer's own listings (the API still enforces ownership)."""
+    GET /api/listings, so search/filter/sort (US-16/17/27) and pagination
+    (US-47) reuse the same API the tests exercise. current_user_id lets the page
+    show a Delete button only on the viewer's own listings (the API still
+    enforces ownership)."""
     return render_template(
         'listings/browse.html',
+        current_user_id=_current_user_id(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# US-46  GET /listings/<listing_id> — detail page (login required, AC4)
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/listings/<int:listing_id>', methods=['GET'])
+def listing_detail_page(listing_id):
+    """US-46: server-rendered detail page. Unauthenticated users are redirected
+    to /login (AC4); the page then loads the listing from GET
+    /api/listings/<id>, which handles the not-found/soft-deleted states."""
+    if not _current_user_id():
+        return redirect('/login')
+    return render_template(
+        'listings/detail.html',
+        listing_id=listing_id,
         current_user_id=_current_user_id(),
     )
 
@@ -143,9 +200,43 @@ def _build_list_query(category, search_term, sort):
     return query, params
 
 
+# Default listings shown per page when pagination is requested (US-47/AC2).
+DEFAULT_PAGE_SIZE = 10
+
+
+def _positive_int(value, default):
+    """Parse *value* to an int >= 1, falling back to *default* otherwise."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 1 else default
+
+
+def _requested_pagination():
+    """Return (page, limit) if the caller asked to paginate, else (None, None).
+
+    Pagination is opt-in: only a request carrying ?page= or ?limit= gets the
+    paged envelope (US-47). Without either param the endpoint returns the full
+    array, preserving the US-16/17/27 contract the existing tests rely on.
+    """
+    page_arg = request.args.get('page')
+    limit_arg = request.args.get('limit')
+    if page_arg is None and limit_arg is None:
+        return None, None
+    return (
+        _positive_int(page_arg, default=1),
+        _positive_int(limit_arg, default=DEFAULT_PAGE_SIZE),
+    )
+
+
 @listings_bp.route('/api/listings', methods=['GET'])
 def list_listings():
-    """US-16/US-17 search+filter and US-27 sort public listings."""
+    """US-16/17 search+filter, US-27 sort, US-47 paginate — public listings.
+
+    Returns a bare array by default; when ?page= or ?limit= is supplied it
+    returns {listings, total, page, pages} (US-47/AC2).
+    """
     search_term = (request.args.get('search') or '').strip()
     category = (request.args.get('category') or '').strip()
     sort = (request.args.get('sort') or '').strip()
@@ -160,8 +251,58 @@ def list_listings():
         return jsonify({'error': err}), 400
 
     query, params = _build_list_query(category, search_term, sort)
-    rows = get_db().execute(query, params).fetchall()
-    return jsonify([_build_listing_payload(row) for row in rows]), 200
+    db = get_db()
+
+    page, limit = _requested_pagination()
+    if page is None:
+        rows = db.execute(query, params).fetchall()
+        return jsonify([_build_listing_payload(row) for row in rows]), 200
+
+    # Count the full filtered set, then fetch just the requested window. The
+    # count wraps the same filtered query so the two can never drift apart.
+    total = db.execute(f'SELECT COUNT(*) AS c FROM ({query})', params).fetchone()['c']
+    pages = max(1, ceil(total / limit))
+    page = min(page, pages)  # clamp out-of-range requests to the last page
+    offset = (page - 1) * limit
+
+    rows = db.execute(query + ' LIMIT ? OFFSET ?', [*params, limit, offset]).fetchall()
+    return jsonify({
+        'listings': [_build_listing_payload(row) for row in rows],
+        'total': total,
+        'page': page,
+        'pages': pages,
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# US-46  GET /api/listings/<listing_id> — full detail with seller info
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/api/listings/<int:listing_id>', methods=['GET'])
+def get_listing(listing_id):
+    """US-46: return one active listing plus its seller's contact details.
+
+    Requires login (AC4 → empty 401). A missing listing, or one that is not
+    'active' (soft-deleted/removed), is reported as not found (AC2/AC3) so
+    deleted listings leak no information.
+    """
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    row = get_db().execute(
+        'SELECT l.id, l.seller_id, l.title, l.description, l.price, l.category, '
+        'l.condition, l.image, l.status, l.created_at, l.updated_at, '
+        'u.display_name, u.email, u.contact_number '
+        'FROM listings l JOIN users u ON u.id = l.seller_id '
+        'WHERE l.id = ?',
+        (listing_id,),
+    ).fetchone()
+
+    if not row or row['status'] != 'active':
+        return jsonify({'message': 'Listing not found'}), 404
+
+    return jsonify(_build_detail_payload(row)), 200
 
 
 # ---------------------------------------------------------------------------
