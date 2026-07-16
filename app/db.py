@@ -162,6 +162,12 @@ def _migrate_listings_columns(db):
     existing = {row['name'] for row in db.execute('PRAGMA table_info(listings)').fetchall()}
     if 'is_deleted' not in existing:
         db.execute('ALTER TABLE listings ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0')
+    # price_type distinguishes a numeric price from the non-numeric options the
+    # requirement allows — "Free" and "Swap Only". A 'fixed' listing carries a
+    # positive `price`; 'free'/'swap' listings store price 0 and are shown by
+    # their label instead. Backfills existing rows to 'fixed'.
+    if 'price_type' not in existing:
+        db.execute("ALTER TABLE listings ADD COLUMN price_type TEXT NOT NULL DEFAULT 'fixed'")
 
 
 def _migrate_admin_columns(db):

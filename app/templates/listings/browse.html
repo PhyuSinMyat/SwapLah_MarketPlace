@@ -153,6 +153,13 @@
     return isNaN(d) ? '' : d.toLocaleDateString();
   }
 
+  // Price shows as a dollar amount, or the label for Free / Swap Only listings.
+  function formatPrice(listing) {
+    if (listing.price_type === 'free') return 'Free';
+    if (listing.price_type === 'swap') return 'Swap Only';
+    return '$' + Number(listing.price).toFixed(2);
+  }
+
   // Resolve a listing's image reference to a URL. Uploaded images are stored as
   // bare filenames served by /uploads/<file>; an absolute URL is used as-is.
   function imageUrl(image) {
@@ -195,7 +202,7 @@
           ${imageHtml(listing)}
           <div class="card-body">
             <h2 class="card-title">${escapeHtml(listing.title)}</h2>
-            <p class="mb-1 fw-bold">$${Number(listing.price).toFixed(2)}</p>
+            <p class="mb-1 fw-bold">${escapeHtml(formatPrice(listing))}</p>
             <p class="text-muted small mb-1">${escapeHtml(listing.category)}
               · ${escapeHtml(listing.condition)}</p>
             ${dateHtml}

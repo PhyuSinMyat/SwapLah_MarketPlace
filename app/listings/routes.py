@@ -29,11 +29,10 @@ from . import listings_bp
 from .validators import (
     validate_create,
     validate_edit,
-    normalize_price,
+    resolve_price,
     validate_category,
     validate_condition,
     validate_sort,
-    EDITABLE_FIELDS,
     SORT_CLAUSES,
     DEFAULT_SORT,
     VALID_CATEGORIES,
@@ -100,6 +99,7 @@ def _build_listing_payload(row):
         'title': row['title'],
         'description': row['description'],
         'price': row['price'],
+        'price_type': row['price_type'],
         'category': row['category'],
         'condition': row['condition'],
         'image': row['image'],
@@ -185,8 +185,8 @@ def edit_page(listing_id):
 
     db = get_db()
     row = db.execute(
-        'SELECT id, seller_id, title, description, price, category, condition, '
-        'image, status, created_at, updated_at FROM listings WHERE id = ?',
+        'SELECT id, seller_id, title, description, price, price_type, category, '
+        'condition, image, status, created_at, updated_at FROM listings WHERE id = ?',
         (listing_id,),
     ).fetchone()
 
@@ -230,8 +230,8 @@ def _build_list_query(category, condition, search_term, sort):
     independent filters (US-37) — either, both, or neither may be applied.
     """
     query = (
-        'SELECT id, seller_id, title, description, price, category, condition, '
-        'image, created_at, updated_at '
+        'SELECT id, seller_id, title, description, price, price_type, category, '
+        'condition, image, created_at, updated_at '
         'FROM listings '
         "WHERE status = 'active' AND is_deleted = 0"
     )
@@ -351,9 +351,9 @@ def get_listing(listing_id):
         return guard
 
     row = get_db().execute(
-        'SELECT l.id, l.seller_id, l.title, l.description, l.price, l.category, '
-        'l.condition, l.image, l.status, l.is_deleted, l.created_at, l.updated_at, '
-        'u.display_name, u.email, u.contact_number '
+        'SELECT l.id, l.seller_id, l.title, l.description, l.price, l.price_type, '
+        'l.category, l.condition, l.image, l.status, l.is_deleted, l.created_at, '
+        'l.updated_at, u.display_name, u.email, u.contact_number '
         'FROM listings l JOIN users u ON u.id = l.seller_id '
         'WHERE l.id = ?',
         (listing_id,),
@@ -382,17 +382,18 @@ def create_listing():
     if err:
         return jsonify({'error': err}), 400
 
-    price, _ = normalize_price(data.get('price'))
+    price, price_type, _ = resolve_price(data)
     db = get_db()
     cursor = db.execute(
         'INSERT INTO listings '
-        '(seller_id, title, description, price, category, condition, image) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        '(seller_id, title, description, price, price_type, category, condition, image) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         (
             _current_user_id(),
             _clean(data['title']),
             _clean(data['description']),
             price,
+            price_type,
             _clean(data['category']),
             _clean(data['condition']),
             _clean(image_ref),
@@ -409,15 +410,23 @@ def create_listing():
 def _apply_updates(db, listing_id, data):
     """Update only the supplied editable fields and bump updated_at (AC2).
 
-    Column names come exclusively from the EDITABLE_FIELDS whitelist, never
-    from user input, so building the SET clause this way stays injection-safe;
-    all values remain parameterized.
+    Column names come exclusively from fixed whitelists, never from user input,
+    so building the SET clause this way stays injection-safe; all values remain
+    parameterized. price and price_type are resolved together (a Free/Swap Only
+    listing stores price 0) whenever either is supplied.
     """
     assignments, params = [], []
-    for field in (f for f in EDITABLE_FIELDS if f in data):
-        value = normalize_price(data[field])[0] if field == 'price' else _clean(data[field])
-        assignments.append(f'{field} = ?')
-        params.append(value)
+    for field in ('title', 'description', 'category', 'condition'):
+        if field in data:
+            assignments.append(f'{field} = ?')
+            params.append(_clean(data[field]))
+
+    if 'price' in data or 'price_type' in data:
+        price, price_type, _ = resolve_price(data)
+        assignments.append('price = ?')
+        params.append(price)
+        assignments.append('price_type = ?')
+        params.append(price_type)
 
     assignments.append('updated_at = CURRENT_TIMESTAMP')
     params.append(listing_id)

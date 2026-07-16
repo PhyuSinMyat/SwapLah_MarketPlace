@@ -71,9 +71,15 @@
   function show(id) { document.getElementById(id).classList.remove('d-none'); }
   function hide(id) { document.getElementById(id).classList.add('d-none'); }
 
+  function formatPrice(listing) {
+    if (listing.price_type === 'free') return 'Free';
+    if (listing.price_type === 'swap') return 'Swap Only';
+    return '$' + Number(listing.price).toFixed(2);
+  }
+
   function renderListing(listing) {
     document.getElementById('d-title').textContent = listing.title;
-    document.getElementById('d-price').textContent = '$' + Number(listing.price).toFixed(2);
+    document.getElementById('d-price').textContent = formatPrice(listing);
     document.getElementById('d-category').textContent = listing.category;
     document.getElementById('d-condition').textContent = listing.condition;
     document.getElementById('d-description').textContent = listing.description;
