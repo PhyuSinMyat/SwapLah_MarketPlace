@@ -25,7 +25,6 @@ from . import reviews_bp
 from .utils import (
     calculate_average_rating,
     parse_review_filters,
-    sort_to_sql_direction,
     validate_rating,
     enforce_review_authorisation,
     check_duplicate_review,
@@ -76,7 +75,6 @@ def _user_exists(db, user_id):
 
 def _fetch_reviews(db, seller_id, sort, rating):
     """Query reviews for *seller_id* with optional sort + rating filter."""
-    direction = sort_to_sql_direction(sort)
     base = (
         'SELECT r.rating, r.comment, r.created_at, u.display_name AS reviewer_name '
         'FROM reviews r '
@@ -87,10 +85,12 @@ def _fetch_reviews(db, seller_id, sort, rating):
     if rating is not None:
         base += ' AND r.rating = ?'
         params.append(rating)
-    # direction is either 'ASC' or 'DESC' — validated by parse_review_filters.
-    # Tiebreak on id so reviews created in the same second have a stable order
-    # (created_at has 1-second resolution).
-    base += f' ORDER BY r.created_at {direction}, r.id {direction}'
+    if sort == 'oldest':
+        # Tiebreak on id so reviews created in the same second have a stable
+        # order (created_at has 1-second resolution).
+        base += ' ORDER BY r.created_at ASC, r.id ASC'
+    else:
+        base += ' ORDER BY r.created_at DESC, r.id DESC'
     return db.execute(base, params).fetchall()
 
 
