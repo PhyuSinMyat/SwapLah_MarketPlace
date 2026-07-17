@@ -22,11 +22,19 @@ VALID_CATEGORIES = (
 # Accepted item conditions (US-06/AC4, exact wording from the user story).
 VALID_CONDITIONS = ('New', 'Like New', 'Good', 'Fair')
 
-# Fields a seller must supply when creating a listing (image handled separately
-# because it can arrive as an uploaded file rather than a body field).
-REQUIRED_CREATE_FIELDS = ('title', 'description', 'price', 'category', 'condition')
+# How a listing is priced. 'fixed' carries a positive numeric price; 'free' and
+# 'swap' ("Swap Only") are the non-numeric options the requirement allows and
+# store a price of 0. Missing/blank price_type defaults to 'fixed'.
+VALID_PRICE_TYPES = ('fixed', 'free', 'swap')
+DEFAULT_PRICE_TYPE = 'fixed'
+
+# Fields a seller must supply when creating a listing. Price is handled
+# separately (see resolve_price) because it is optional for free/swap listings,
+# and image is handled separately because it can arrive as an uploaded file.
+REQUIRED_CREATE_FIELDS = ('title', 'description', 'category', 'condition')
 
 # Fields a seller may change when editing (US-07 — image is not editable here).
+# price/price_type are validated together via resolve_price.
 EDITABLE_FIELDS = ('title', 'description', 'price', 'category', 'condition')
 
 # Accepted sort options (US-27). Each maps to a safe ORDER BY clause built only
@@ -97,6 +105,43 @@ def normalize_price(value):
     return round(price, 2), None
 
 
+def _normalize_price_type(value):
+    """Return the lowercased price_type, defaulting blank/None to 'fixed'."""
+    if value is None:
+        return DEFAULT_PRICE_TYPE
+    if isinstance(value, str):
+        return value.strip().lower() or DEFAULT_PRICE_TYPE
+    return value
+
+
+def validate_price_type(value):
+    """Return an error if price_type is not a supported option, else None."""
+    if value not in VALID_PRICE_TYPES:
+        return 'price_type must be one of: ' + ', '.join(VALID_PRICE_TYPES)
+    return None
+
+
+def resolve_price(data):
+    """Resolve the (price, price_type) pair from a create/edit payload.
+
+    Returns (price, price_type, None) on success or (None, None, error) on
+    failure. 'free' and 'swap' listings ignore any numeric price and store 0;
+    'fixed' (the default) requires a positive number, reusing normalize_price.
+    """
+    price_type = _normalize_price_type(data.get('price_type'))
+    err = validate_price_type(price_type)
+    if err:
+        return None, None, err
+
+    if price_type in ('free', 'swap'):
+        return 0.0, price_type, None
+
+    price, err = normalize_price(data.get('price'))
+    if err:
+        return None, None, err
+    return price, DEFAULT_PRICE_TYPE, None
+
+
 def validate_create(data, has_image):
     """Validate a create-listing payload (US-06).
 
@@ -117,7 +162,7 @@ def validate_create(data, has_image):
     return (
         validate_category(data.get('category'))
         or validate_condition(data.get('condition'))
-        or normalize_price(data.get('price'))[1]
+        or resolve_price(data)[2]
     )
 
 
@@ -131,12 +176,18 @@ def validate_edit(data):
     if not data:
         return 'Request body is required'
 
-    provided = [f for f in EDITABLE_FIELDS if f in data]
+    # price_type counts as an editable field so a seller can switch a listing to
+    # Free/Swap Only (or back) via the edit form.
+    editable = EDITABLE_FIELDS + ('price_type',)
+    provided = [f for f in editable if f in data]
     if not provided:
         return 'At least one field must be provided to update'
 
-    # Check for blank fields
+    # Blank-field check skips price/price_type — those are validated together
+    # below, where a blank price is legitimate for a free/swap listing.
     for field in provided:
+        if field in ('price', 'price_type'):
+            continue
         if _is_blank(data.get(field)):
             return f'{field} cannot be blank'
 
@@ -144,7 +195,7 @@ def validate_edit(data):
     validations = [
         ('category', validate_category(data.get('category')) if 'category' in data else None),
         ('condition', validate_condition(data.get('condition')) if 'condition' in data else None),
-        ('price', normalize_price(data.get('price'))[1] if 'price' in data else None),
+        ('price', resolve_price(data)[2] if ('price' in data or 'price_type' in data) else None),
     ]
 
     for _, error in validations:

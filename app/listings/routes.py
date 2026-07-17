@@ -1,16 +1,22 @@
 """Route handlers for the Listings epic.
 
-US-06  POST /api/listings              — create a listing
-US-07  PUT  /api/listings/<listing_id> — edit a listing you own
+US-06  POST   /api/listings               — create a listing
+US-07  PUT    /api/listings/<listing_id>  — edit a listing you own
+US-26  DELETE /api/listings/<listing_id>  — soft-delete a listing you own
+US-16/17/27/37 + US-47  GET /api/listings — browse/search/filter/sort/paginate
+US-46  GET    /api/listings/<listing_id>  — full detail (with seller info)
+US-46  GET    /listings/<listing_id>      — detail page (login required)
 
 Auth pattern matches the rest of the app (see app/reviews/routes.py):
   API endpoints → 401 with an empty body when unauthenticated.
+  Page routes   → redirect to /login when unauthenticated.
 
 A create request may arrive as JSON (with an `image` reference string) or as
 multipart/form-data (with an uploaded image file), so the same endpoint serves
 both the browser form and API/test clients.
 """
 import os
+from math import ceil
 
 from flask import (
     request, jsonify, session, current_app, render_template,
@@ -23,11 +29,10 @@ from . import listings_bp
 from .validators import (
     validate_create,
     validate_edit,
-    normalize_price,
+    resolve_price,
     validate_category,
     validate_condition,
     validate_sort,
-    EDITABLE_FIELDS,
     SORT_CLAUSES,
     DEFAULT_SORT,
     VALID_CATEGORIES,
@@ -94,12 +99,28 @@ def _build_listing_payload(row):
         'title': row['title'],
         'description': row['description'],
         'price': row['price'],
+        'price_type': row['price_type'],
         'category': row['category'],
         'condition': row['condition'],
         'image': row['image'],
         'created_at': row['created_at'],
         'updated_at': row['updated_at'],
     }
+
+
+def _build_detail_payload(row):
+    """US-46: list payload plus the seller's public contact details.
+
+    The row is expected to carry the joined users columns (display_name, email,
+    contact_number) alongside the listing columns.
+    """
+    payload = _build_listing_payload(row)
+    payload['seller'] = {
+        'display_name': row['display_name'],
+        'email': row['email'],
+        'contact_number': row['contact_number'],
+    }
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +140,20 @@ def browse_page():
     enforces ownership)."""
     return render_template(
         'listings/browse.html',
+        current_user_id=_current_user_id(),
+    )
+
+
+@listings_bp.route('/listings/<int:listing_id>', methods=['GET'])
+def listing_detail_page(listing_id):
+    """US-46: server-rendered detail page. Unauthenticated users are redirected
+    to /login (AC4); the page then loads the listing from GET
+    /api/listings/<id>, which handles the not-found/soft-deleted states."""
+    if not _current_user_id():
+        return redirect('/login')
+    return render_template(
+        'listings/detail.html',
+        listing_id=listing_id,
         current_user_id=_current_user_id(),
     )
 
@@ -150,8 +185,8 @@ def edit_page(listing_id):
 
     db = get_db()
     row = db.execute(
-        'SELECT id, seller_id, title, description, price, category, condition, '
-        'image, status, created_at, updated_at FROM listings WHERE id = ?',
+        'SELECT id, seller_id, title, description, price, price_type, category, '
+        'condition, image, status, created_at, updated_at FROM listings WHERE id = ?',
         (listing_id,),
     ).fetchone()
 
@@ -195,8 +230,8 @@ def _build_list_query(category, condition, search_term, sort):
     independent filters (US-37) — either, both, or neither may be applied.
     """
     query = (
-        'SELECT id, seller_id, title, description, price, category, condition, '
-        'image, created_at, updated_at '
+        'SELECT id, seller_id, title, description, price, price_type, category, '
+        'condition, image, created_at, updated_at '
         'FROM listings '
         "WHERE status = 'active' AND is_deleted = 0"
     )
@@ -219,9 +254,43 @@ def _build_list_query(category, condition, search_term, sort):
     return query, params
 
 
+# Default listings shown per page when pagination is requested (US-47/AC2).
+DEFAULT_PAGE_SIZE = 10
+
+
+def _positive_int(value, default):
+    """Parse *value* to an int >= 1, falling back to *default* otherwise."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 1 else default
+
+
+def _requested_pagination():
+    """Return (page, limit) if the caller asked to paginate, else (None, None).
+
+    Pagination is opt-in: only a request carrying ?page= or ?limit= gets the
+    paged envelope (US-47). Without either param the endpoint returns the full
+    array, preserving the US-16/17/27/37 contract the existing tests rely on.
+    """
+    page_arg = request.args.get('page')
+    limit_arg = request.args.get('limit')
+    if page_arg is None and limit_arg is None:
+        return None, None
+    return (
+        _positive_int(page_arg, default=1),
+        _positive_int(limit_arg, default=DEFAULT_PAGE_SIZE),
+    )
+
+
 @listings_bp.route('/api/listings', methods=['GET'])
 def list_listings():
-    """US-16/US-17 search+filter, US-27 sort, US-37 condition filter (public)."""
+    """US-16/17 search+filter, US-27 sort, US-37 condition filter, US-47 paginate.
+
+    Returns a bare array by default; when ?page= or ?limit= is supplied it
+    returns {listings, total, page, pages} (US-47/AC2).
+    """
     search_term = (request.args.get('search') or '').strip()
     category = (request.args.get('category') or '').strip()
     condition = (request.args.get('condition') or '').strip()
@@ -242,8 +311,58 @@ def list_listings():
         return jsonify({'error': err}), 400
 
     query, params = _build_list_query(category, condition, search_term, sort)
-    rows = get_db().execute(query, params).fetchall()
-    return jsonify([_build_listing_payload(row) for row in rows]), 200
+    db = get_db()
+
+    page, limit = _requested_pagination()
+    if page is None:
+        rows = db.execute(query, params).fetchall()
+        return jsonify([_build_listing_payload(row) for row in rows]), 200
+
+    # Count the full filtered set, then fetch just the requested window. The
+    # count wraps the same filtered query so the two can never drift apart.
+    total = db.execute(f'SELECT COUNT(*) AS c FROM ({query})', params).fetchone()['c']
+    pages = max(1, ceil(total / limit))
+    page = min(page, pages)  # clamp out-of-range requests to the last page
+    offset = (page - 1) * limit
+
+    rows = db.execute(query + ' LIMIT ? OFFSET ?', [*params, limit, offset]).fetchall()
+    return jsonify({
+        'listings': [_build_listing_payload(row) for row in rows],
+        'total': total,
+        'page': page,
+        'pages': pages,
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# US-46  GET /api/listings/<listing_id> — full detail with seller info
+# ---------------------------------------------------------------------------
+
+@listings_bp.route('/api/listings/<int:listing_id>', methods=['GET'])
+def get_listing(listing_id):
+    """US-46: return one active listing plus its seller's contact details.
+
+    Requires login (AC4 → empty 401). A missing listing, or one that is not
+    'active' / has been soft-deleted (US-36 is_deleted=1), is reported as not
+    found (AC2/AC3) so deleted listings leak no information.
+    """
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    row = get_db().execute(
+        'SELECT l.id, l.seller_id, l.title, l.description, l.price, l.price_type, '
+        'l.category, l.condition, l.image, l.status, l.is_deleted, l.created_at, '
+        'l.updated_at, u.display_name, u.email, u.contact_number '
+        'FROM listings l JOIN users u ON u.id = l.seller_id '
+        'WHERE l.id = ?',
+        (listing_id,),
+    ).fetchone()
+
+    if not row or row['is_deleted'] or row['status'] != 'active':
+        return jsonify({'message': 'Listing not found'}), 404
+
+    return jsonify(_build_detail_payload(row)), 200
 
 
 # ---------------------------------------------------------------------------
@@ -263,17 +382,18 @@ def create_listing():
     if err:
         return jsonify({'error': err}), 400
 
-    price, _ = normalize_price(data.get('price'))
+    price, price_type, _ = resolve_price(data)
     db = get_db()
     cursor = db.execute(
         'INSERT INTO listings '
-        '(seller_id, title, description, price, category, condition, image) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        '(seller_id, title, description, price, price_type, category, condition, image) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         (
             _current_user_id(),
             _clean(data['title']),
             _clean(data['description']),
             price,
+            price_type,
             _clean(data['category']),
             _clean(data['condition']),
             _clean(image_ref),
@@ -290,15 +410,23 @@ def create_listing():
 def _apply_updates(db, listing_id, data):
     """Update only the supplied editable fields and bump updated_at (AC2).
 
-    Column names come exclusively from the EDITABLE_FIELDS whitelist, never
-    from user input, so building the SET clause this way stays injection-safe;
-    all values remain parameterized.
+    Column names come exclusively from fixed whitelists, never from user input,
+    so building the SET clause this way stays injection-safe; all values remain
+    parameterized. price and price_type are resolved together (a Free/Swap Only
+    listing stores price 0) whenever either is supplied.
     """
     assignments, params = [], []
-    for field in (f for f in EDITABLE_FIELDS if f in data):
-        value = normalize_price(data[field])[0] if field == 'price' else _clean(data[field])
-        assignments.append(f'{field} = ?')
-        params.append(value)
+    for field in ('title', 'description', 'category', 'condition'):
+        if field in data:
+            assignments.append(f'{field} = ?')
+            params.append(_clean(data[field]))
+
+    if 'price' in data or 'price_type' in data:
+        price, price_type, _ = resolve_price(data)
+        assignments.append('price = ?')
+        params.append(price)
+        assignments.append('price_type = ?')
+        params.append(price_type)
 
     assignments.append('updated_at = CURRENT_TIMESTAMP')
     params.append(listing_id)

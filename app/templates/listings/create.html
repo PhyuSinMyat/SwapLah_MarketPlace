@@ -22,13 +22,35 @@
                   rows="4" required></textarea>
       </div>
 
-      <div class="row">
-        <div class="col-md-4 mb-3">
-          <label for="price" class="form-label">Price (S$)</label>
-          <input type="number" class="form-control" id="price" name="price"
-                 min="0.01" step="0.01" required>
+      {# Price can be a fixed amount, Free, or Swap Only (requirement i). #}
+      <div class="mb-3">
+        <label class="form-label d-block">Price</label>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-fixed" value="fixed" checked>
+            <label class="form-check-label" for="pt-fixed">Fixed</label>
+          </div>
+          <div class="input-group" style="max-width: 180px;">
+            <span class="input-group-text">S$</span>
+            <input type="number" class="form-control" id="price" name="price"
+                   min="0.01" step="0.01" placeholder="0.00">
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-free" value="free">
+            <label class="form-check-label" for="pt-free">Free</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-swap" value="swap">
+            <label class="form-check-label" for="pt-swap">Swap Only</label>
+          </div>
         </div>
-        <div class="col-md-4 mb-3">
+      </div>
+
+      <div class="row">
+        <div class="col-md-6 mb-3">
           <label for="category" class="form-label">Category</label>
           <select class="form-select" id="category" name="category" required>
             <option value="" selected disabled>Choose…</option>
@@ -37,7 +59,7 @@
             {% endfor %}
           </select>
         </div>
-        <div class="col-md-4 mb-3">
+        <div class="col-md-6 mb-3">
           <label for="condition" class="form-label">Condition</label>
           <select class="form-select" id="condition" name="condition" required>
             <option value="" selected disabled>Choose…</option>
@@ -72,6 +94,20 @@
     const errorBox = document.getElementById('create-error');
     const successBox = document.getElementById('create-success');
     const submitBtn = document.getElementById('create-submit');
+    const priceInput = document.getElementById('price');
+
+    // Only a Fixed listing takes a numeric price; disable the amount for
+    // Free / Swap Only so it isn't required or submitted.
+    function syncPriceInput() {
+      const type = form.querySelector('input[name="price_type"]:checked').value;
+      const fixed = type === 'fixed';
+      priceInput.disabled = !fixed;
+      if (!fixed) priceInput.value = '';
+    }
+    form.querySelectorAll('input[name="price_type"]').forEach(
+      (radio) => radio.addEventListener('change', syncPriceInput)
+    );
+    syncPriceInput();
 
     function showError(message) {
       successBox.classList.add('d-none');

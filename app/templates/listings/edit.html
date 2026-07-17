@@ -23,13 +23,38 @@
                   rows="4" required>{{ listing.description }}</textarea>
       </div>
 
-      <div class="row">
-        <div class="col-md-4 mb-3">
-          <label for="price" class="form-label">Price (S$)</label>
-          <input type="number" class="form-control" id="price" name="price"
-                 min="0.01" step="0.01" value="{{ '%.2f'|format(listing.price) }}" required>
+      {# Price can be a fixed amount, Free, or Swap Only (requirement i). #}
+      <div class="mb-3">
+        <label class="form-label d-block">Price</label>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-fixed" value="fixed"
+                   {% if listing.price_type == 'fixed' %}checked{% endif %}>
+            <label class="form-check-label" for="pt-fixed">Fixed</label>
+          </div>
+          <div class="input-group" style="max-width: 180px;">
+            <span class="input-group-text">S$</span>
+            <input type="number" class="form-control" id="price" name="price"
+                   min="0.01" step="0.01" value="{{ '%.2f'|format(listing.price) }}">
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-free" value="free"
+                   {% if listing.price_type == 'free' %}checked{% endif %}>
+            <label class="form-check-label" for="pt-free">Free</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="price_type"
+                   id="pt-swap" value="swap"
+                   {% if listing.price_type == 'swap' %}checked{% endif %}>
+            <label class="form-check-label" for="pt-swap">Swap Only</label>
+          </div>
         </div>
-        <div class="col-md-4 mb-3">
+      </div>
+
+      <div class="row">
+        <div class="col-md-6 mb-3">
           <label for="category" class="form-label">Category</label>
           <select class="form-select" id="category" name="category" required>
             {% for category in categories %}
@@ -38,7 +63,7 @@
             {% endfor %}
           </select>
         </div>
-        <div class="col-md-4 mb-3">
+        <div class="col-md-6 mb-3">
           <label for="condition" class="form-label">Condition</label>
           <select class="form-select" id="condition" name="condition" required>
             {% for condition in conditions %}
@@ -68,6 +93,18 @@
     const errorBox = document.getElementById('edit-error');
     const successBox = document.getElementById('edit-success');
     const submitBtn = document.getElementById('edit-submit');
+    const priceInput = document.getElementById('price');
+
+    // Only a Fixed listing takes a numeric price; disable the amount for
+    // Free / Swap Only so it isn't required or sent.
+    function syncPriceInput() {
+      const fixed = form.querySelector('input[name="price_type"]:checked').value === 'fixed';
+      priceInput.disabled = !fixed;
+    }
+    form.querySelectorAll('input[name="price_type"]').forEach(
+      (radio) => radio.addEventListener('change', syncPriceInput)
+    );
+    syncPriceInput();
 
     function showError(message) {
       successBox.classList.add('d-none');
@@ -80,13 +117,18 @@
       errorBox.classList.add('d-none');
       successBox.classList.add('d-none');
 
+      const priceType = form.querySelector('input[name="price_type"]:checked').value;
       const payload = {
         title: document.getElementById('title').value.trim(),
         description: document.getElementById('description').value.trim(),
-        price: document.getElementById('price').value.trim(),
+        price_type: priceType,
         category: document.getElementById('category').value,
         condition: document.getElementById('condition').value,
       };
+      // Only send a numeric price for a Fixed listing.
+      if (priceType === 'fixed') {
+        payload.price = document.getElementById('price').value.trim();
+      }
       submitBtn.disabled = true;
 
       try {
