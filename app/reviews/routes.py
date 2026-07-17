@@ -85,13 +85,13 @@ def _fetch_reviews(db, seller_id, sort, rating):
     if rating is not None:
         base += ' AND r.rating = ?'
         params.append(rating)
-    if sort == 'oldest':
-        # Tiebreak on id so reviews created in the same second have a stable
-        # order (created_at has 1-second resolution).
-        base += ' ORDER BY r.created_at ASC, r.id ASC'
-    else:
-        base += ' ORDER BY r.created_at DESC, r.id DESC'
-    return db.execute(base, params).fetchall()
+    ordered_queries = {
+        'oldest': base + ' ORDER BY r.created_at ASC, r.id ASC',
+        'newest': base + ' ORDER BY r.created_at DESC, r.id DESC',
+    }
+    # Tiebreak on id so reviews created in the same second have a stable order
+    # (created_at has 1-second resolution).
+    return db.execute(ordered_queries.get(sort, ordered_queries['newest']), params).fetchall()
 
 
 def _rating_summary(db, seller_id):

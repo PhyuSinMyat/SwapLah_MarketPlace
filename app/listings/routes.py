@@ -225,22 +225,22 @@ LISTINGS_BASE_FILTER = (
     'AND (:search IS NULL OR LOWER(title) LIKE :search OR LOWER(description) LIKE :search)'
 )
 
-LISTINGS_SELECT_QUERY = (
+LISTINGS_SELECT_PREFIX = (
     'SELECT id, seller_id, title, description, price, price_type, category, '
     'condition, image, created_at, updated_at '
     'FROM listings '
-    f'{LISTINGS_BASE_FILTER} '
-    'ORDER BY '
-    "CASE WHEN :sort = 'price_asc' THEN price END ASC, "
-    "CASE WHEN :sort = 'price_desc' THEN price END DESC, "
-    "CASE WHEN :sort = 'date_asc' THEN created_at END ASC, "
-    "CASE WHEN :sort = 'date_desc' THEN created_at END DESC, "
-    'id DESC'
 )
+
+LISTINGS_SELECT_QUERY_BY_SORT = {
+    'price_asc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY price ASC, id DESC',
+    'price_desc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY price DESC, id DESC',
+    'date_asc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY created_at ASC, id ASC',
+    'date_desc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY created_at DESC, id DESC',
+}
 
 LISTINGS_COUNT_QUERY = (
     'SELECT COUNT(*) AS c FROM listings '
-    f'{LISTINGS_BASE_FILTER}'
+    + LISTINGS_BASE_FILTER
 )
 
 def _build_list_query(category, condition, search_term, sort):
@@ -253,7 +253,7 @@ def _build_list_query(category, condition, search_term, sort):
     read so buyers never see them (US-36 AC2). Category and condition are
     independent filters (US-37) — either, both, or neither may be applied.
     """
-    return LISTINGS_SELECT_QUERY, {
+    return LISTINGS_SELECT_QUERY_BY_SORT[sort or DEFAULT_SORT], {
         'category': category or None,
         'condition': condition or None,
         'search': f'%{search_term.lower()}%' if search_term else None,
@@ -333,7 +333,7 @@ def list_listings():
     offset = (page - 1) * limit
 
     rows = db.execute(
-        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
+        query + ' LIMIT :limit OFFSET :offset',
         {**params, 'limit': limit, 'offset': offset},
     ).fetchall()
     return jsonify({
