@@ -260,18 +260,20 @@ def _validate_profile_update(data):
 
 def _apply_profile_update(db, user_id, data):
     """Update the editable columns present in *data* for *user_id*."""
-    fields = {
-        'display_name': str(data['display_name']).strip(),
-        'contact_number': str(data['contact_number']).strip(),
-    }
-    for field in ('first_name', 'last_name'):
-        if field in data:
-            fields[field] = str(data[field]).strip()
-
-    set_clause = ', '.join(f'{column} = ?' for column in fields)
     db.execute(
-        f'UPDATE users SET {set_clause} WHERE id = ?',
-        (*fields.values(), user_id),
+        'UPDATE users SET '
+        'display_name = :display_name, '
+        'contact_number = :contact_number, '
+        'first_name = COALESCE(:first_name, first_name), '
+        'last_name = COALESCE(:last_name, last_name) '
+        'WHERE id = :user_id',
+        {
+            'display_name': str(data['display_name']).strip(),
+            'contact_number': str(data['contact_number']).strip(),
+            'first_name': str(data['first_name']).strip() if 'first_name' in data else None,
+            'last_name': str(data['last_name']).strip() if 'last_name' in data else None,
+            'user_id': user_id,
+        },
     )
     db.commit()
 

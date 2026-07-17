@@ -33,7 +33,6 @@ from .validators import (
     validate_category,
     validate_condition,
     validate_sort,
-    SORT_CLAUSES,
     DEFAULT_SORT,
     VALID_CATEGORIES,
     VALID_CONDITIONS,
@@ -219,6 +218,31 @@ def uploaded_image(filename):
 # US-16 + US-17 + US-27  GET /api/listings
 # ---------------------------------------------------------------------------
 
+LISTINGS_BASE_FILTER = (
+    "WHERE status = 'active' AND is_deleted = 0 "
+    'AND (:category IS NULL OR category = :category) '
+    'AND (:condition IS NULL OR condition = :condition) '
+    'AND (:search IS NULL OR LOWER(title) LIKE :search OR LOWER(description) LIKE :search)'
+)
+
+LISTINGS_SELECT_QUERY = (
+    'SELECT id, seller_id, title, description, price, price_type, category, '
+    'condition, image, created_at, updated_at '
+    'FROM listings '
+    f'{LISTINGS_BASE_FILTER} '
+    'ORDER BY '
+    "CASE WHEN :sort = 'price_asc' THEN price END ASC, "
+    "CASE WHEN :sort = 'price_desc' THEN price END DESC, "
+    "CASE WHEN :sort = 'date_asc' THEN created_at END ASC, "
+    "CASE WHEN :sort = 'date_desc' THEN created_at END DESC, "
+    'id DESC'
+)
+
+LISTINGS_COUNT_QUERY = (
+    'SELECT COUNT(*) AS c FROM listings '
+    f'{LISTINGS_BASE_FILTER}'
+)
+
 def _build_list_query(category, condition, search_term, sort):
     """Build the (query, params) pair for a filtered/sorted listings read.
 
@@ -229,29 +253,12 @@ def _build_list_query(category, condition, search_term, sort):
     read so buyers never see them (US-36 AC2). Category and condition are
     independent filters (US-37) — either, both, or neither may be applied.
     """
-    query = (
-        'SELECT id, seller_id, title, description, price, price_type, category, '
-        'condition, image, created_at, updated_at '
-        'FROM listings '
-        "WHERE status = 'active' AND is_deleted = 0"
-    )
-    params = []
-
-    if category:
-        query += ' AND category = ?'
-        params.append(category)
-
-    if condition:
-        query += ' AND condition = ?'
-        params.append(condition)
-
-    if search_term:
-        query += ' AND (LOWER(title) LIKE ? OR LOWER(description) LIKE ?)'
-        like_term = f'%{search_term.lower()}%'
-        params.extend([like_term, like_term])
-
-    query += ' ORDER BY ' + SORT_CLAUSES[sort or DEFAULT_SORT]
-    return query, params
+    return LISTINGS_SELECT_QUERY, {
+        'category': category or None,
+        'condition': condition or None,
+        'search': f'%{search_term.lower()}%' if search_term else None,
+        'sort': sort or DEFAULT_SORT,
+    }
 
 
 # Default listings shown per page when pagination is requested (US-47/AC2).
@@ -320,12 +327,15 @@ def list_listings():
 
     # Count the full filtered set, then fetch just the requested window. The
     # count wraps the same filtered query so the two can never drift apart.
-    total = db.execute(f'SELECT COUNT(*) AS c FROM ({query})', params).fetchone()['c']
+    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']
     pages = max(1, ceil(total / limit))
     page = min(page, pages)  # clamp out-of-range requests to the last page
     offset = (page - 1) * limit
 
-    rows = db.execute(query + ' LIMIT ? OFFSET ?', [*params, limit, offset]).fetchall()
+    rows = db.execute(
+        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
+        {**params, 'limit': limit, 'offset': offset},
+    ).fetchall()
     return jsonify({
         'listings': [_build_listing_payload(row) for row in rows],
         'total': total,
@@ -415,22 +425,32 @@ def _apply_updates(db, listing_id, data):
     parameterized. price and price_type are resolved together (a Free/Swap Only
     listing stores price 0) whenever either is supplied.
     """
-    assignments, params = [], []
-    for field in ('title', 'description', 'category', 'condition'):
-        if field in data:
-            assignments.append(f'{field} = ?')
-            params.append(_clean(data[field]))
-
-    if 'price' in data or 'price_type' in data:
+    price_changed = 'price' in data or 'price_type' in data
+    price = price_type = None
+    if price_changed:
         price, price_type, _ = resolve_price(data)
-        assignments.append('price = ?')
-        params.append(price)
-        assignments.append('price_type = ?')
-        params.append(price_type)
 
-    assignments.append('updated_at = CURRENT_TIMESTAMP')
-    params.append(listing_id)
-    db.execute(f'UPDATE listings SET {", ".join(assignments)} WHERE id = ?', params)
+    db.execute(
+        'UPDATE listings SET '
+        'title = COALESCE(:title, title), '
+        'description = COALESCE(:description, description), '
+        'category = COALESCE(:category, category), '
+        'condition = COALESCE(:condition, condition), '
+        'price = CASE WHEN :price_changed = 1 THEN :price ELSE price END, '
+        'price_type = CASE WHEN :price_changed = 1 THEN :price_type ELSE price_type END, '
+        'updated_at = CURRENT_TIMESTAMP '
+        'WHERE id = :listing_id',
+        {
+            'title': _clean(data['title']) if 'title' in data else None,
+            'description': _clean(data['description']) if 'description' in data else None,
+            'category': _clean(data['category']) if 'category' in data else None,
+            'condition': _clean(data['condition']) if 'condition' in data else None,
+            'price': price,
+            'price_type': price_type,
+            'price_changed': 1 if price_changed else 0,
+            'listing_id': listing_id,
+        },
+    )
 
 
 @listings_bp.route('/api/listings/<int:listing_id>', methods=['PUT'])
@@ -493,8 +513,8 @@ def delete_listing(listing_id):
 
     db.execute(
         "UPDATE listings SET is_deleted = 1, status = 'deleted', "
-        'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        (listing_id,),
+        'updated_at = CURRENT_TIMESTAMP WHERE id = :listing_id',
+        {'listing_id': listing_id},
     )
     db.commit()
     return jsonify({'message': 'Listing deleted'}), 200
