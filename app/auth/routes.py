@@ -13,7 +13,7 @@ US-21  PUT  /api/users/<user_id> — same, explicit id (403 if not the caller)
 """
 import re
 import bcrypt
-from flask import request, jsonify, session, g, render_template, redirect
+from flask import request, jsonify, session, g, render_template, redirect, current_app
 
 from app.db import get_db
 from . import auth_bp
@@ -144,6 +144,9 @@ def login():
         }), 403
 
     session.clear()
+    # Make the session cookie permanent so it carries an expiry; the app
+    # config's PERMANENT_SESSION_LIFETIME controls how long it lives.
+    session.permanent = True
     session['user_id'] = user['id']
     return jsonify({'message': 'Logged in successfully.', 'user_id': user['id']}), 200
 
@@ -154,8 +157,15 @@ def logout():
     if 'user_id' not in session:
         return jsonify({'error': 'Authentication required.'}), 401
 
+    # Clear server-side session data and explicitly remove the session
+    # cookie from the client so the old cookie cannot be reused.
     session.clear()
-    return jsonify({'message': 'Logged out successfully.'}), 200
+    resp = jsonify({'message': 'Logged out successfully.'})
+    # Ensure the session cookie is deleted client-side using the configured
+    # cookie name (Flask stores this in app config as SESSION_COOKIE_NAME).
+    cookie_name = current_app.config.get('SESSION_COOKIE_NAME', 'session')
+    resp.delete_cookie(cookie_name)
+    return resp, 200
 
 
 # ---------------------------------------------------------------------------
