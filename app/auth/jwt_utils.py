@@ -89,8 +89,8 @@ def _session_alive(jti, user_id, exp_timestamp):
     db = get_db()
     row = db.execute(
         'SELECT (strftime("%s", "now") - strftime("%s", last_activity_at)) AS idle_seconds '
-        'FROM active_sessions WHERE jti = ?',
-        (jti,),
+        'FROM active_sessions WHERE jti = ? AND user_id = ?',
+        (jti, user_id),
     ).fetchone()
 
     if row is None:
@@ -106,6 +106,15 @@ def _session_alive(jti, user_id, exp_timestamp):
     )
     db.commit()
     return True
+
+
+def _token_user_is_active(user_id):
+    """Return whether the token owner still has an active account."""
+    row = get_db().execute(
+        'SELECT 1 FROM users WHERE id = ? AND account_status = ?',
+        (user_id, 'active'),
+    ).fetchone()
+    return row is not None
 
 
 def _no_cache_response(rv):
@@ -142,6 +151,9 @@ def require_jwt(func):
             return jsonify({'message': 'Invalid or expired token.'}), 401
 
         if is_blacklisted(payload.get('jti')):
+            return jsonify({'message': 'Invalid or expired token.'}), 401
+
+        if not _token_user_is_active(payload['user_id']):
             return jsonify({'message': 'Invalid or expired token.'}), 401
 
         if not _session_alive(payload['jti'], payload['user_id'], payload['exp']):

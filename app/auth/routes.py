@@ -150,7 +150,10 @@ def login():
 
 @auth_bp.route('/api/logout', methods=['POST'])
 def logout():
-    """US-01: End the current session."""
+    """US-41: End an authenticated browser session."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Authentication required.'}), 401
+
     session.clear()
     return jsonify({'message': 'Logged out successfully.'}), 200
 
@@ -241,21 +244,40 @@ def _reject_immutable_fields(data):
 
 def _validate_profile_update(data):
     """Return (error_message, http_status) or (None, None) if valid."""
+    errors = _profile_validation_errors(data)
+    if errors:
+        return next(iter(errors.values())), 400
+    return None, None
+
+
+def _profile_validation_errors(data, require_all_fields=False):
+    """Return field-specific validation errors for editable profile data."""
+    if not isinstance(data, dict):
+        return {'body': 'Request body must be a JSON object.'}
+
+    errors = {}
+    required_fields = ('first_name', 'last_name', 'display_name', 'contact_number')
+    labels = {
+        'first_name': 'First Name',
+        'last_name': 'Last Name',
+        'display_name': 'Display Name',
+        'contact_number': 'Contact Number',
+    }
+    for field in required_fields:
+        is_required = require_all_fields or field in ('display_name', 'contact_number')
+        if is_required and field not in data:
+            errors[field] = f'{labels[field]} is required.'
+        elif field in data and not str(data[field]).strip():
+            errors[field] = f'{labels[field]} is required.'
+
     display_name = str(data.get('display_name', '')).strip()
-    if not display_name:
-        return 'Display Name is required.', 400
-    if len(display_name) > 50:
-        return 'Display Name must not exceed 50 characters.', 400
+    if display_name and len(display_name) > 50:
+        errors['display_name'] = 'Display Name must not exceed 50 characters.'
 
     contact_number = str(data.get('contact_number', '')).strip()
-    if not _CONTACT_NUMBER_RE.match(contact_number):
-        return 'Invalid contact number.', 400
-
-    for field, label in (('first_name', 'First Name'), ('last_name', 'Last Name')):
-        if field in data and not str(data[field]).strip():
-            return f'{label} is required.', 400
-
-    return None, None
+    if contact_number and not _CONTACT_NUMBER_RE.match(contact_number):
+        errors['contact_number'] = 'Invalid contact number.'
+    return errors
 
 
 def _apply_profile_update(db, user_id, data):
@@ -276,6 +298,37 @@ def _apply_profile_update(db, user_id, data):
         },
     )
     db.commit()
+
+
+@auth_bp.route('/api/profile', methods=['PUT'])
+@auth_bp.route('/api/profile/<int:user_id>', methods=['PUT'])
+def update_session_profile(user_id=None):
+    """US-44: update the authenticated user's editable profile fields."""
+    current_user_id = session.get('user_id')
+    if current_user_id is None:
+        return jsonify({'error': 'Authentication required.'}), 401
+
+    target_user_id = user_id if user_id is not None else current_user_id
+    if target_user_id != current_user_id:
+        return jsonify({'error': 'You are not authorised to update this profile.'}), 403
+
+    data = request.get_json(silent=True)
+    immutable_error = _reject_immutable_fields(data or {})
+    if immutable_error:
+        return jsonify({'error': immutable_error}), 403
+
+    errors = _profile_validation_errors(data, require_all_fields=True)
+    if errors:
+        return jsonify({'error': 'Profile validation failed.', 'errors': errors}), 400
+
+    db = get_db()
+    _apply_profile_update(db, target_user_id, data)
+    updated = db.execute(
+        'SELECT id, student_id, first_name, last_name, display_name, email, contact_number '
+        'FROM users WHERE id = ?',
+        (target_user_id,),
+    ).fetchone()
+    return jsonify({'message': 'Profile updated successfully.', 'user': dict(updated)}), 200
 
 
 @auth_bp.route('/api/users/profile', methods=['PUT'])
