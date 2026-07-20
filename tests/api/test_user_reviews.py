@@ -24,6 +24,11 @@ def test_us09_ac6_unauthenticated_returns_401(client):
 
 def test_us09_nonexistent_seller_returns_404(auth_client, app):
     """Negative: seller id 999 does not exist → 404."""
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        seed_user(db, 1, 'Buyer')
+
     resp = auth_client.get('/api/users/999/reviews')
     assert resp.status_code == 404
 

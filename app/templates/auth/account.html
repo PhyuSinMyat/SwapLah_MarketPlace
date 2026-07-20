@@ -84,13 +84,6 @@
 
     document.getElementById('account-form').addEventListener('submit', async (event) => {
       event.preventDefault();
-      const token = window.SwapLahAuth.getToken();
-      if (!token) {
-        showError('Your session has expired. Please log in again.');
-        setTimeout(() => { window.location.href = '/login'; }, 1500);
-        return;
-      }
-
       const payload = {
         first_name: document.getElementById('first_name').value.trim(),
         last_name: document.getElementById('last_name').value.trim(),
@@ -102,11 +95,10 @@
       submitBtn.disabled = true;
 
       try {
-        const resp = await fetch('/api/users/profile', {
+        const resp = await fetch('/api/profile', {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
         });

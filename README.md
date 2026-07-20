@@ -101,12 +101,13 @@ Test functions are named after wiki test-case IDs for traceability
 |--------|----------|------|-------------|
 | GET | `/api/health` | public | Health check → `{"status":"ok"}` |
 
-### Auth & Profile (US-01, US-04, US-21, US-24, US-31, US-34)
+### Auth & Profile (US-01, US-04, US-21, US-24, US-31, US-34, US-41)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/register` | public | US-01 — Student account registration |
 | POST | `/api/login` | public | US-01 — Login and start session |
-| POST | `/api/logout` | required | US-01 — End session |
+| POST | `/api/logout` | required | US-41 - End authenticated browser session |
+| PUT | `/api/profile` | required | US-44 - Update own profile information |
 | GET | `/profile` | required | US-04 — View own profile |
 | GET | `/profile/<user_id>` | required | US-04 — View user profile (403 if not self) |
 | POST | `/api/auth/login` | public | US-31 — JWT login (used by the profile-update flow) |
