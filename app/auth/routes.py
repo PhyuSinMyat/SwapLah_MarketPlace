@@ -161,8 +161,10 @@ def logout():
     # cookie from the client so the old cookie cannot be reused.
     session.clear()
     resp = jsonify({'message': 'Logged out successfully.'})
-    # Ensure the session cookie is deleted client-side.
-    resp.delete_cookie(current_app.session_cookie_name)
+    # Ensure the session cookie is deleted client-side using the configured
+    # cookie name (Flask stores this in app config as SESSION_COOKIE_NAME).
+    cookie_name = current_app.config.get('SESSION_COOKIE_NAME', 'session')
+    resp.delete_cookie(cookie_name)
     return resp, 200
 
 
