@@ -10,6 +10,7 @@ When merging, do NOT replace their factory — instead ADD these two lines:
 Similarly, call db.init_db() only if their factory does not already do so.
 """
 import os
+from datetime import timedelta
 from flask import Flask, session
 
 from .db import get_db, init_db, init_app as db_init_app
@@ -26,6 +27,9 @@ def create_app(test_config=None):
     """Create and configure the Flask application."""
     app = Flask(__name__, instance_relative_config=True)
 
+    # Session lifetime (permanent session cookie) — defaults to 30 minutes.
+    session_lifetime_seconds = int(os.environ.get('SESSION_PERMANENT_SECONDS', 1800))
+
     app.config.from_mapping(
         # A generated fallback avoids shipping a known signing key. Set stable
         # values through environment variables in deployed environments.
@@ -39,6 +43,7 @@ def create_app(test_config=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE='Lax',
         SESSION_COOKIE_SECURE=os.environ.get('SESSION_COOKIE_SECURE', '').lower() == 'true',
+        PERMANENT_SESSION_LIFETIME=timedelta(seconds=session_lifetime_seconds),
     )
 
     if test_config is not None:
