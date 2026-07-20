@@ -17,6 +17,7 @@ both the browser form and API/test clients.
 """
 import os
 from math import ceil
+from uuid import uuid4
 
 from flask import (
     request, jsonify, session, current_app, render_template,
@@ -37,6 +38,8 @@ from .validators import (
     VALID_CATEGORIES,
     VALID_CONDITIONS,
 )
+
+ALLOWED_IMAGE_EXTENSIONS = frozenset({'.gif', '.jpeg', '.jpg', '.png', '.webp'})
 
 
 # ---------------------------------------------------------------------------
@@ -68,10 +71,14 @@ def _save_uploaded_image():
     if not file or not file.filename:
         return None
     filename = secure_filename(file.filename)
+    extension = os.path.splitext(filename)[1].lower()
+    if not filename or extension not in ALLOWED_IMAGE_EXTENSIONS:
+        return None
     upload_dir = current_app.config['UPLOAD_FOLDER']
     os.makedirs(upload_dir, exist_ok=True)
-    file.save(os.path.join(upload_dir, filename))
-    return filename
+    stored_filename = f'{uuid4().hex}{extension}'
+    file.save(os.path.join(upload_dir, stored_filename))
+    return stored_filename
 
 
 def _extract_payload():

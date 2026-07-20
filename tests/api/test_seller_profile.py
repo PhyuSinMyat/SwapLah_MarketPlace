@@ -61,8 +61,13 @@ def test_us10_ac3_no_reviews_shows_na(auth_client, app):
     assert b'N/A' in resp.data
 
 
-def test_us10_nonexistent_seller_returns_404(auth_client):
+def test_us10_nonexistent_seller_returns_404(auth_client, app):
     """Negative: seller does not exist → 404."""
+    with app.app_context():
+        from app.db import get_db
+        db = get_db()
+        seed_user(db, 1, 'Buyer')
+
     resp = auth_client.get('/users/9999/profile')
     assert resp.status_code == 404
 
