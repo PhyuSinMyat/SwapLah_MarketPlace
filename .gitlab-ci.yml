@@ -12,6 +12,7 @@ stages:
   - lint
   - test
   - security
+  - security-gate
 
 default:
   image: python:3.11
@@ -89,12 +90,13 @@ coverage:
     expire_in: 1 week
 
 # ---------------------------------------------------------------------------
-# security — GitLab SAST + Secret Detection (runs in the `test` stage by default;
-#            findings appear in the Security tab / job artifacts).
+# security — GitLab SAST + Secret Detection + Dependency Scanning (findings
+#            appear in the Security tab / job artifacts), plus SBOM generation.
 # ---------------------------------------------------------------------------
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
 
 # The security analyzers run in their own images (e.g. the Secret Detection
 # image is a Go/gitleaks binary with NO Python) and provide their own script.
@@ -108,3 +110,40 @@ secret_detection:
 
 semgrep-sast:
   before_script: []
+
+# Job name for a Python-only project's analyzer, per GitLab's current
+# Dependency-Scanning template. Check the actual job name in the pipeline
+# graph on the first real run — GitLab has renamed this job across template
+# versions — and update this key to match if it differs.
+gemnasium-python-dependency_scanning:
+  before_script: []
+
+# ---------------------------------------------------------------------------
+# sbom — Software Bill of Materials (assignment 2.2.i). Lists every external
+#        dependency from requirements.txt as a CycloneDX JSON document.
+# ---------------------------------------------------------------------------
+sbom:
+  stage: security
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install cyclonedx-bom==4.6.1
+  script:
+    # If the installed cyclonedx-bom version renamed its flags, run
+    # `cyclonedx-py requirements --help` to find the current ones.
+    - cyclonedx-py requirements -o sbom.json requirements.txt
+  artifacts:
+    paths:
+      - sbom.json
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# security-gate — turns "scans ran" into "scans that fail the build".
+#                  Jobs in a later stage automatically receive artifacts from
+#                  every job in the prior stage, so the SAST / Secret
+#                  Detection / Dependency Scanning JSON reports are already
+#                  present on disk here without any extra `needs:` wiring.
+# ---------------------------------------------------------------------------
+security_gate:
+  stage: security-gate
+  script:
+    - python scripts/check_security_reports.py
