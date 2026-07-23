@@ -1,12 +1,11 @@
 """Rating calculation and query-param validation utilities.
 
-Used by US-09, US-10, US-20.
+Used by US-09, US-10, US-20, US-29, US-30.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
 VALID_SORT_VALUES = frozenset({'newest', 'oldest'})
 VALID_RATING_VALUES = frozenset({1, 2, 3, 4, 5})
-_ORDER_MAP = {'newest': 'DESC', 'oldest': 'ASC'}
 
 
 def calculate_average_rating(reviews):
@@ -24,9 +23,19 @@ def calculate_average_rating(reviews):
     return float(avg.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP))
 
 
-def sort_to_sql_direction(sort):
-    """Convert validated sort param to SQL ORDER BY direction string."""
-    return _ORDER_MAP.get(sort, 'DESC')
+def calculate_rating_breakdown(reviews):
+    """Return per-star counts {5: n, 4: n, 3: n, 2: n, 1: n} (US-30 AC1/AC2).
+
+    Every tier is always present (zero-filled) so callers can render the full
+    5→1 breakdown without key checks. Like the average, it counts ALL reviews;
+    ratings outside 1–5 cannot occur (DB CHECK constraint) but are ignored
+    defensively rather than crashing the profile page.
+    """
+    breakdown = {star: 0 for star in (5, 4, 3, 2, 1)}
+    for review in reviews:
+        if review['rating'] in breakdown:
+            breakdown[review['rating']] += 1
+    return breakdown
 
 
 def parse_review_filters(args):

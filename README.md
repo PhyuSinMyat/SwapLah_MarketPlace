@@ -33,7 +33,7 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── auth/                 Auth & Profile epic (US-01/04)
 │   ├── listings/             Listings epic (US-06/07)
 │   ├── offers/               Offers & Transactions epic (US-02/03/12/13)
-│   ├── reviews/              Reviews & Trust epic (US-09/10/19/20)
+│   ├── reviews/              Reviews & Trust epic (US-09/10/19/20/29/30)
 │   ├── admin/                Admin Management epic (US-08)
 │   ├── reports/              Reports epic (US-05/15/18)
 │   ├── templates/            Jinja2 templates (base.html, auth/, dashboard.html, reviews/)
@@ -137,12 +137,13 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/offers/listing/<id>` | required | US-12 — View pending offers (seller only) |
 | PUT | `/api/offers/<id>/accept` | required | US-13 — Accept offer + auto-reject others |
 
-### Reviews & Trust (US-09, US-10, US-19, US-20)
+### Reviews & Trust (US-09, US-10, US-19/US-29, US-20, US-30)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/api/users/<id>/reviews` | required | US-09 — Reviews + overall average/count |
-| POST | `/api/reviews` | required | US-10 — Submit review for ACCEPTED transaction |
-| GET | `/users/<id>/profile` | required | US-19 — Seller profile page |
+| GET | `/api/users/<id>/reviews` | required | US-09/US-20/US-30 — Reviews + average/count + rating breakdown |
+| POST | `/api/reviews` | required | US-19/US-29 — Submit review for a completed (ACCEPTED) transaction |
+| GET | `/users/<id>/profile` | required | US-10/US-30 — Seller profile page (404 if seller suspended) |
+| GET | `/transactions/<id>/review` | required | US-29 — Leave-review form page |
 
 ### Admin Management (US-08)
 | Method | Endpoint | Auth | Description |
