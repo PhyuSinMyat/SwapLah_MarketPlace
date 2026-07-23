@@ -93,7 +93,10 @@ def _fetch_reviews(db, seller_id, sort, rating):
         base += ' ORDER BY r.created_at ASC, r.id ASC'
     else:
         base += ' ORDER BY r.created_at DESC, r.id DESC'
-    return db.execute(base, params).fetchall()
+    # base is built only from static literal fragments appended above; rating
+    # and sort never get interpolated into the string — they go through the
+    # ?/params list. Safe despite SAST flagging non-literal query strings.
+    return db.execute(base, params).fetchall()  # nosemgrep
 
 
 def _rating_summary(db, seller_id):
@@ -166,7 +169,10 @@ def seller_profile(seller_id):
         return guard
 
     db = get_db()
-    seller = db.execute(
+    # SAST rule below flags any Flask-request value reaching db.execute(),
+    # even when only bound as a `?` parameter (as here and below). See
+    # SECURITY_FINDINGS_LOG.md.
+    seller = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, display_name, account_status FROM users WHERE id = ?',
         (seller_id,),
     ).fetchone()
@@ -256,7 +262,7 @@ def submit_review():
         return auth_err
 
     try:
-        db.execute(
+        db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
             'INSERT INTO reviews '
             '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
             'VALUES (?, ?, ?, ?, ?)',
@@ -296,7 +302,7 @@ def leave_review_page(transaction_id):
     if reviewee_id is None:
         return 'You are not a participant in this transaction', 403
 
-    reviewee = db.execute(
+    reviewee = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, display_name FROM users WHERE id = ?', (reviewee_id,)
     ).fetchone()
 

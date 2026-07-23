@@ -103,7 +103,10 @@ def list_reports():
 def remove_reported_listing(report_id):
     """US-05 AC2/AC3: remove the reported listing and resolve the report."""
     db = get_db()
-    report = db.execute(
+    # SAST rule below flags any Flask-request value reaching db.execute(),
+    # even when it's only ever bound as a `?` parameter (as here) rather than
+    # interpolated into the SQL text. See SECURITY_FINDINGS_LOG.md.
+    report = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, listing_id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
     if report is None:
@@ -112,11 +115,11 @@ def remove_reported_listing(report_id):
         # One-way state machine: a resolved report cannot be re-actioned.
         return jsonify({'error': REPORT_ALREADY_RESOLVED}), 409
 
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'UPDATE listings SET status = ? WHERE id = ?',
         (LISTING_STATUS_REMOVED, report['listing_id']),
     )
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'UPDATE reports SET status = ? WHERE id = ?',
         (REPORT_STATUS_RESOLVED, report_id),
     )
@@ -129,7 +132,7 @@ def remove_reported_listing(report_id):
 def dismiss_report(report_id):
     """US-05 AC4: resolve the report, leave the listing visible."""
     db = get_db()
-    report = db.execute(
+    report = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
     if report is None:
@@ -138,7 +141,7 @@ def dismiss_report(report_id):
         # One-way state machine: a resolved report cannot be re-actioned.
         return jsonify({'error': REPORT_ALREADY_RESOLVED}), 409
 
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'UPDATE reports SET status = ? WHERE id = ?',
         (REPORT_STATUS_RESOLVED, report_id),
     )
@@ -213,7 +216,7 @@ def list_users():
 def suspend_user(user_id):
     """US-08 AC2/AC5: suspend a non-admin user; refuse to suspend an admin (403)."""
     db = get_db()
-    target = db.execute(
+    target = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, is_admin FROM users WHERE id = ?', (user_id,)
     ).fetchone()
     if target is None:
@@ -221,7 +224,7 @@ def suspend_user(user_id):
     if target['is_admin']:
         return jsonify({'error': ADMIN_PROTECTED_MESSAGE}), 403
 
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'UPDATE users SET account_status = ? WHERE id = ?',
         (ACCOUNT_STATUS_SUSPENDED, user_id),
     )
@@ -234,13 +237,13 @@ def suspend_user(user_id):
 def reinstate_user(user_id):
     """US-08 AC4: reinstate a suspended user."""
     db = get_db()
-    target = db.execute(
+    target = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id FROM users WHERE id = ?', (user_id,)
     ).fetchone()
     if target is None:
         return jsonify({'error': 'User not found'}), 404
 
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'UPDATE users SET account_status = ? WHERE id = ?',
         (ACCOUNT_STATUS_ACTIVE, user_id),
     )

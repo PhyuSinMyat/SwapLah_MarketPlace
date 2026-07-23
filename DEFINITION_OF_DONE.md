@@ -29,11 +29,12 @@ this document in every sprint review.
 
 ## 3. Pipeline (GitLab CI)
 
-- [ ] Branch pushed; all pipeline stages pass (lint, unit test, API test, Selenium, security)
+- [ ] Branch pushed; all pipeline stages pass (lint, unit test, API test, Selenium, security, security-gate)
 - [ ] No pipeline stage skipped or bypassed
 - [ ] Linting integrated in pipeline; build fails on violations (A+ requirement)
-- [ ] Security scan (SAST + Secret Detection) ran; critical findings addressed
-- [ ] Pipeline includes: lint, unit test, Selenium test, API test, security scan
+- [ ] Security scan (SAST + Secret Detection + Dependency Scanning) ran; `security_gate` fails the build on any Critical/High finding
+- [ ] SBOM (`sbom.json`) generated and published as a pipeline artifact
+- [ ] Pipeline includes: lint, unit test, Selenium test, API test, security scan, dependency scan, SBOM
 - [ ] MR must pass full CI pipeline before merging permitted
 
 ## 4. Version Control

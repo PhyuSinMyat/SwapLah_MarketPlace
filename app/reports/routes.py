@@ -127,7 +127,7 @@ def submit_report():
     if err:
         return err
 
-    cursor = db.execute(
+    cursor = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'INSERT INTO reports '
         '(listing_id, reporter_id, reason, description, status) '
         'VALUES (?, ?, ?, ?, ?)',
