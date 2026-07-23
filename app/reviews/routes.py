@@ -163,7 +163,10 @@ def seller_profile(seller_id):
         return guard
 
     db = get_db()
-    seller = db.execute(
+    # SAST rule below flags any Flask-request value reaching db.execute(),
+    # even when only bound as a `?` parameter (as here and below). See
+    # SECURITY_FINDINGS_LOG.md.
+    seller = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, display_name FROM users WHERE id = ?', (seller_id,)
     ).fetchone()
     if not seller:
@@ -248,7 +251,7 @@ def submit_review():
         return auth_err
 
     try:
-        db.execute(
+        db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
             'INSERT INTO reviews '
             '(transaction_id, reviewer_id, reviewee_id, rating, comment) '
             'VALUES (?, ?, ?, ?, ?)',

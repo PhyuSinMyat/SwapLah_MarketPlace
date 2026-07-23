@@ -126,7 +126,10 @@ def login():
         return jsonify({'error': 'Email and password are required.'}), 400
 
     db = get_db()
-    user = db.execute(
+    # SAST rule below flags any Flask-request value reaching db.execute(),
+    # even when only bound as a `?` parameter (as here). See
+    # SECURITY_FINDINGS_LOG.md.
+    user = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT * FROM users WHERE email = ?', (email,)
     ).fetchone()
 
@@ -195,7 +198,9 @@ def jwt_login():
         return jsonify({'message': 'Only NYP email addresses are allowed.'}), 400
 
     db = get_db()
-    user = db.execute('SELECT * FROM users WHERE email = ?', (email,)).fetchone()
+    user = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT * FROM users WHERE email = ?', (email,)
+    ).fetchone()
 
     if not user or not bcrypt.checkpw(
         password.encode('utf-8'), user['password_hash'].encode('utf-8')
@@ -333,7 +338,7 @@ def update_session_profile(user_id=None):
 
     db = get_db()
     _apply_profile_update(db, target_user_id, data)
-    updated = db.execute(
+    updated = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, student_id, first_name, last_name, display_name, email, contact_number '
         'FROM users WHERE id = ?',
         (target_user_id,),
@@ -364,7 +369,7 @@ def update_profile(user_id=None):
     db = get_db()
     _apply_profile_update(db, target_user_id, data)
 
-    updated = db.execute(
+    updated = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT display_name, first_name, last_name, contact_number '
         'FROM users WHERE id = ?',
         (target_user_id,),
