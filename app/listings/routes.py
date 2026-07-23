@@ -344,8 +344,8 @@ def list_listings():
 
     # Concatenation here only joins two static literals (LISTINGS_SELECT_QUERY
     # + a literal LIMIT/OFFSET clause) — :limit/:offset are still bound params.
-    rows = db.execute(
-        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',  # nosemgrep
+    rows = db.execute(  # nosemgrep
+        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
         {**params, 'limit': limit, 'offset': offset},
     ).fetchall()
     return jsonify({
