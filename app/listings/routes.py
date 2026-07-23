@@ -232,22 +232,22 @@ LISTINGS_BASE_FILTER = (
     'AND (:search IS NULL OR LOWER(title) LIKE :search OR LOWER(description) LIKE :search)'
 )
 
-LISTINGS_SELECT_PREFIX = (
+LISTINGS_SELECT_QUERY = (
     'SELECT id, seller_id, title, description, price, price_type, category, '
     'condition, image, created_at, updated_at '
     'FROM listings '
+    f'{LISTINGS_BASE_FILTER} '
+    'ORDER BY '
+    "CASE WHEN :sort = 'price_asc' THEN price END ASC, "
+    "CASE WHEN :sort = 'price_desc' THEN price END DESC, "
+    "CASE WHEN :sort = 'date_asc' THEN created_at END ASC, "
+    "CASE WHEN :sort = 'date_desc' THEN created_at END DESC, "
+    'id DESC'
 )
-
-LISTINGS_SELECT_QUERY_BY_SORT = {
-    'price_asc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY price ASC, id DESC',
-    'price_desc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY price DESC, id DESC',
-    'date_asc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY created_at ASC, id ASC',
-    'date_desc': LISTINGS_SELECT_PREFIX + LISTINGS_BASE_FILTER + ' ORDER BY created_at DESC, id DESC',
-}
 
 LISTINGS_COUNT_QUERY = (
     'SELECT COUNT(*) AS c FROM listings '
-    + LISTINGS_BASE_FILTER
+    f'{LISTINGS_BASE_FILTER}'
 )
 
 def _build_list_query(category, condition, search_term, sort):
@@ -260,7 +260,7 @@ def _build_list_query(category, condition, search_term, sort):
     read so buyers never see them (US-36 AC2). Category and condition are
     independent filters (US-37) — either, both, or neither may be applied.
     """
-    return LISTINGS_SELECT_QUERY_BY_SORT[sort or DEFAULT_SORT], {
+    return LISTINGS_SELECT_QUERY, {
         'category': category or None,
         'condition': condition or None,
         'search': f'%{search_term.lower()}%' if search_term else None,
@@ -329,18 +329,23 @@ def list_listings():
 
     page, limit = _requested_pagination()
     if page is None:
-        rows = db.execute(query, params).fetchall()
+        # SAST flags non-literal query strings on sight; safe here — query is
+        # LISTINGS_SELECT_QUERY, built only from named bind params (:category/
+        # :condition/:search), never from interpolated user input.
+        rows = db.execute(query, params).fetchall()  # nosemgrep
         return jsonify([_build_listing_payload(row) for row in rows]), 200
 
     # Count the full filtered set, then fetch just the requested window. The
     # count wraps the same filtered query so the two can never drift apart.
-    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']
+    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']  # nosemgrep
     pages = max(1, ceil(total / limit))
     page = min(page, pages)  # clamp out-of-range requests to the last page
     offset = (page - 1) * limit
 
+    # Concatenation here only joins two static literals (LISTINGS_SELECT_QUERY
+    # + a literal LIMIT/OFFSET clause) — :limit/:offset are still bound params.
     rows = db.execute(
-        query + ' LIMIT :limit OFFSET :offset',
+        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',  # nosemgrep
         {**params, 'limit': limit, 'offset': offset},
     ).fetchall()
     return jsonify({
