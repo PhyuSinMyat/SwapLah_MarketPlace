@@ -29,16 +29,33 @@
       </div>
     </div>
 
-    {# ── US-10 AC1/AC2/AC3: Rating summary ── #}
+    {# ── US-10 AC1/AC2/AC3 + US-30: Rating summary ── #}
     <div class="card mb-4">
       <div class="card-body">
         {% if average_rating is not none %}
           <span class="display-6 fw-bold">{{ "%.1f"|format(average_rating) }}</span>
           <span class="text-muted ms-2">/ 5.0</span>
           <span class="ms-3 text-muted">{{ review_count }} review{% if review_count != 1 %}s{% endif %}</span>
+
+          {# ── US-30 AC1/AC2: per-star rating breakdown ── #}
+          <div class="rating-breakdown mt-3">
+            {% for star in [5, 4, 3, 2, 1] %}
+              <div class="d-flex align-items-center gap-2 mb-1" data-star="{{ star }}">
+                <small class="text-muted text-nowrap" style="width: 2.5rem;">{{ star }} ★</small>
+                <div class="progress flex-grow-1" style="height: 8px;"
+                     role="progressbar" aria-label="{{ star }} star reviews"
+                     aria-valuenow="{{ rating_breakdown[star] }}"
+                     aria-valuemin="0" aria-valuemax="{{ review_count }}">
+                  <div class="progress-bar bg-warning"
+                       style="width: {{ (rating_breakdown[star] / review_count * 100) | round(1) }}%"></div>
+                </div>
+                <small class="text-muted tier-count text-end" style="width: 2rem;">{{ rating_breakdown[star] }}</small>
+              </div>
+            {% endfor %}
+          </div>
         {% else %}
-          {# US-10 AC3: no reviews #}
-          <p class="mb-0 text-muted">No reviews yet.</p>
+          {# US-10 AC3 / US-30 AC3: no reviews — no breakdown rendered #}
+          <p class="mb-0 text-muted">No ratings yet.</p>
           <small class="text-muted">Average: N/A</small>
         {% endif %}
       </div>

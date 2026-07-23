@@ -1,9 +1,14 @@
-"""Unit tests for calculate_average_rating and parse_review_filters.
+"""Unit tests for calculate_average_rating, calculate_rating_breakdown and
+parse_review_filters.
 
 Coverage target: ≥ 60% of app/reviews/utils.py
-Named after wiki TC IDs where applicable.
+Named after wiki TC IDs / AC numbers where applicable.
 """
-from app.reviews.utils import calculate_average_rating, parse_review_filters
+from app.reviews.utils import (
+    calculate_average_rating,
+    calculate_rating_breakdown,
+    parse_review_filters,
+)
 
 
 def _r(*ratings):
@@ -62,6 +67,44 @@ def test_rating_calc_all_one():
 def test_rating_calc_large_set():
     """Average across 100 identical ratings is still exact."""
     assert calculate_average_rating(_r(*([4] * 100))) == 4.0
+
+
+# ---------------------------------------------------------------------------
+# calculate_rating_breakdown — US-30
+# ---------------------------------------------------------------------------
+
+def test_us30_ac2_breakdown_5_5_4_2():
+    """AC2: ratings 5,5,4,2 → 2×5★, 1×4★, 0×3★, 1×2★, 0×1★."""
+    assert calculate_rating_breakdown(_r(5, 5, 4, 2)) == {5: 2, 4: 1, 3: 0, 2: 1, 1: 0}
+
+
+def test_us30_ac3_empty_breakdown_all_zero():
+    """AC3: no reviews → every tier present and zero (caller hides breakdown)."""
+    assert calculate_rating_breakdown([]) == {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
+
+
+def test_us30_breakdown_single_review():
+    """A single 3★ review fills only the 3-star tier."""
+    assert calculate_rating_breakdown(_r(3)) == {5: 0, 4: 0, 3: 1, 2: 0, 1: 0}
+
+
+def test_us30_breakdown_always_has_all_five_tiers():
+    """Tiers with zero reviews are still present so the UI renders 5→1."""
+    breakdown = calculate_rating_breakdown(_r(5))
+    assert sorted(breakdown.keys()) == [1, 2, 3, 4, 5]
+
+
+def test_us30_breakdown_counts_match_total():
+    """Sum of all tiers equals the number of reviews (consistent with count)."""
+    ratings = [5, 5, 4, 3, 3, 3, 2, 1, 1, 5]
+    breakdown = calculate_rating_breakdown(_r(*ratings))
+    assert sum(breakdown.values()) == len(ratings)
+    assert breakdown == {5: 3, 4: 1, 3: 3, 2: 1, 1: 2}
+
+
+def test_us30_breakdown_ignores_out_of_range_defensively():
+    """A junk rating can't occur (DB CHECK) but must not crash the page."""
+    assert calculate_rating_breakdown(_r(5, 99)) == {5: 1, 4: 0, 3: 0, 2: 0, 1: 0}
 
 
 # ---------------------------------------------------------------------------

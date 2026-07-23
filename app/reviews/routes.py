@@ -1,19 +1,20 @@
 """Route handlers for the Reviews & Trust epic.
 
-US-09  GET  /api/users/<seller_id>/reviews      — view ratings + reviews
-US-10  GET  /users/<seller_id>/profile          — seller profile page
-US-19  POST /api/reviews                        — submit a review
+US-09  GET  /api/users/<seller_id>/reviews         — view ratings + reviews
+US-10  GET  /users/<seller_id>/profile             — seller profile page
+US-19/US-29  POST /api/reviews                     — submit a review
 US-20  (extends US-09 via ?sort= and ?rating=)
+US-29  GET  /transactions/<transaction_id>/review  — leave-review form page
+US-30  (extends US-09/US-10 with per-star rating breakdown; suspended
+        sellers' profiles return 404)
 
-Auth pattern (match Bhargavi's existing behavior exactly):
+Auth pattern (matches Bhargavi's auth epic):
   API endpoints  → 401 empty body when unauthenticated
   Page routes    → redirect to /login when unauthenticated
+  Session key confirmed as session['user_id'] (app/auth/routes.py login()).
 
-TODO before integrating: read app/auth.py to get the real session key
-     and the login endpoint name.  Replace _current_user_id() and
-     _page_auth_required() accordingly.
 Integration: the offers epic records an accepted deal as
-     transactions.status='completed' (app/offers/routes.py:298); the reviews
+     transactions.status='completed' (app/offers/routes.py); the reviews
      test plan refers to it as 'ACCEPTED'. REVIEWABLE_STATUSES accepts both.
 """
 import sqlite3
@@ -24,6 +25,7 @@ from app.db import get_db
 from . import reviews_bp
 from .utils import (
     calculate_average_rating,
+    calculate_rating_breakdown,
     parse_review_filters,
     validate_rating,
     enforce_review_authorisation,
@@ -43,7 +45,7 @@ REVIEWABLE_STATUSES = frozenset({'completed', 'accepted'})
 
 def _current_user_id():
     """Return the logged-in user's id, or None."""
-    return session.get('user_id')  # TODO: confirm key name with Bhargavi
+    return session.get('user_id')
 
 
 def _api_auth_required():
@@ -95,15 +97,16 @@ def _fetch_reviews(db, seller_id, sort, rating):
 
 
 def _rating_summary(db, seller_id):
-    """Overall average (1 dp) + total count across ALL of a seller's reviews.
+    """Overall average (1 dp), total count and per-star breakdown (US-30).
 
-    Computed independently of any sort/rating filter so the headline trust
-    metrics stay stable when the displayed list is filtered (US-09 AC1/AC5).
+    Computed across ALL of a seller's reviews, independently of any sort/rating
+    filter, so the headline trust metrics stay stable when the displayed list
+    is filtered (US-09 AC1/AC5, US-30 AC1/AC2).
     """
     rows = db.execute(
         'SELECT rating FROM reviews WHERE reviewee_id = ?', (seller_id,)
     ).fetchall()
-    return calculate_average_rating(rows), len(rows)
+    return calculate_average_rating(rows), len(rows), calculate_rating_breakdown(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -137,13 +140,15 @@ def get_seller_reviews(seller_id):
     if err:
         return jsonify({'error': err}), 400
 
-    # average + count = ALL reviews (overall trust metric); list = filtered view
-    average, total = _rating_summary(db, seller_id)
+    # average + count + breakdown = ALL reviews (overall trust metrics);
+    # list = filtered view
+    average, total, breakdown = _rating_summary(db, seller_id)
     rows = _fetch_reviews(db, seller_id, sort, rating)
 
     return jsonify({
         'average_rating': average,
         'review_count': total,
+        'rating_breakdown': breakdown,
         'reviews': _build_review_list(rows),
     }), 200
 
@@ -154,24 +159,29 @@ def get_seller_reviews(seller_id):
 
 @reviews_bp.route('/users/<int:seller_id>/profile', methods=['GET'])
 def seller_profile(seller_id):
-    """US-10/AC5: page route — unauthenticated users are redirected to /login."""
+    """US-10/AC5 + US-30: page route — unauthenticated users are redirected
+    to /login; a suspended seller's profile is not viewable (US-30 AC5)."""
     guard = _page_auth_required()
     if guard:
         return guard
 
     db = get_db()
     seller = db.execute(
-        'SELECT id, display_name FROM users WHERE id = ?', (seller_id,)
+        'SELECT id, display_name, account_status FROM users WHERE id = ?',
+        (seller_id,),
     ).fetchone()
     if not seller:
         return 'Not found', 404
+    if seller['account_status'] != 'active':
+        # US-30 AC5: suspended (or otherwise deactivated) seller → 404.
+        return 'This user is no longer active.', 404
 
     # Reuse the same query + filter logic as the US-09 API (DRY). A page should
     # not 400 on a stray query string, so invalid params fall back to defaults.
     sort, rating, err = parse_review_filters(request.args)
     if err:
         sort, rating = 'newest', None
-    average, total = _rating_summary(db, seller_id)
+    average, total, breakdown = _rating_summary(db, seller_id)
     rows = _fetch_reviews(db, seller_id, sort, rating)
 
     return render_template(
@@ -180,6 +190,7 @@ def seller_profile(seller_id):
         reviews=[dict(r) for r in rows],
         average_rating=average,
         review_count=total,
+        rating_breakdown=breakdown,
     )
 
 
@@ -258,3 +269,40 @@ def submit_review():
         # UNIQUE(transaction_id, reviewer_id) constraint catches it).
         return jsonify({'error': 'You have already reviewed this transaction'}), 409
     return jsonify({'message': 'Review submitted successfully'}), 201
+
+
+# ---------------------------------------------------------------------------
+# US-29  GET /transactions/<transaction_id>/review — leave-review form page
+# ---------------------------------------------------------------------------
+
+@reviews_bp.route('/transactions/<int:transaction_id>/review', methods=['GET'])
+def leave_review_page(transaction_id):
+    """US-29: form page to review the other party of one transaction.
+
+    Only renders the form; the submit itself goes through POST /api/reviews,
+    which stays the single source of truth for status/duplicate/rating rules
+    (those errors are shown inline by the page's JS on submit).
+    """
+    guard = _page_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    transaction = _get_transaction(db, transaction_id)
+    if not transaction:
+        return 'Transaction not found', 404
+
+    reviewee_id = enforce_review_authorisation(transaction, _current_user_id())
+    if reviewee_id is None:
+        return 'You are not a participant in this transaction', 403
+
+    reviewee = db.execute(
+        'SELECT id, display_name FROM users WHERE id = ?', (reviewee_id,)
+    ).fetchone()
+
+    return render_template(
+        'reviews/leave_review.html',
+        transaction_id=transaction_id,
+        reviewee=dict(reviewee) if reviewee else
+        {'id': reviewee_id, 'display_name': 'this user'},
+    )
