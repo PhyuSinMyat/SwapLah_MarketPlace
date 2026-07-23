@@ -1,6 +1,14 @@
-"""API tests — POST /api/reviews (US-19 submit) — Sprint 2 test plan.
+"""API tests — POST /api/reviews — US-19 (Sprint 2) / US-29 Leave Reviews.
 
-TC-REV-001..010 map 1:1 to AC1..AC10 in the Sprint 2 wiki test plan.
+The submit API was delivered under US-19; the US-29 wiki test plan re-covers
+it with AC1–AC7 plus the leave-review form page. TC-REV-001..010 kept their
+original Sprint 2 numbering; the US-29 AC mapping is:
+  AC1 valid submit → TC-REV-001/002    AC2 not ACCEPTED → TC-REV-003
+  AC3 non-participant → TC-REV-004     AC4 invalid rating → TC-REV-005
+  AC5 duplicate → TC-REV-006           AC6 unauthenticated → TC-REV-009
+  AC7 linked to correct profile → TC-REV-007
+(TC-REV-008 average and TC-REV-010 missing-transaction are extra robustness.)
+The GET /transactions/<id>/review page tests are at the bottom of this file.
 Each test isolates its own in-memory DB via the `app` fixture.
 """
 from tests.conftest import seed_user, seed_transaction, seed_review
@@ -235,3 +243,56 @@ def test_tc_rev_010_nonexistent_transaction(auth_client, app):
         from app.db import get_db
         seed_user(get_db(), 1, 'Buyer')
     assert _post(auth_client, {'transaction_id': 9999, 'rating': 3}).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# US-29 leave-review form page — GET /transactions/<id>/review
+# ---------------------------------------------------------------------------
+
+def test_us29_page_unauthenticated_redirects_to_login(client):
+    """Page auth pattern: no session → redirect to /login."""
+    resp = client.get('/transactions/1/review')
+    assert resp.status_code in (301, 302, 303, 307, 308)
+    assert 'login' in resp.headers.get('Location', '').lower()
+
+
+def test_us29_page_renders_form_for_participant(auth_client, app):
+    """Buyer opens the form for their transaction → 200 with star picker,
+    the reviewee's name, and the transaction id wired for the POST."""
+    _seed_pair(app)
+    resp = auth_client.get('/transactions/1/review')
+    assert resp.status_code == 200
+    assert b'review-form' in resp.data
+    assert b'star-5' in resp.data
+    assert b'Seller' in resp.data                      # reviewee display name
+    assert b'data-transaction-id="1"' in resp.data
+    assert b'data-reviewee-id="2"' in resp.data
+
+
+def test_us29_page_seller_sees_buyer_as_reviewee(app, client):
+    """The other party is symmetric: seller reviewing → reviewee is the buyer."""
+    _seed_pair(app)
+    with client.session_transaction() as sess:
+        sess['user_id'] = 2
+    resp = client.get('/transactions/1/review')
+    assert resp.status_code == 200
+    assert b'Buyer' in resp.data
+    assert b'data-reviewee-id="1"' in resp.data
+
+
+def test_us29_page_nonexistent_transaction_404(auth_client, app):
+    with app.app_context():
+        from app.db import get_db
+        seed_user(get_db(), 1, 'Buyer')
+    assert auth_client.get('/transactions/9999/review').status_code == 404
+
+
+def test_us29_page_non_participant_403(app, client):
+    """A stranger cannot even open the form (mirrors the API's AC3)."""
+    _seed_pair(app)
+    with app.app_context():
+        from app.db import get_db
+        seed_user(get_db(), 3, 'Stranger')
+    with client.session_transaction() as sess:
+        sess['user_id'] = 3
+    assert client.get('/transactions/1/review').status_code == 403
