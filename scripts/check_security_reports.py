@@ -47,7 +47,13 @@ def main():
         print(f"{path}: {len(findings)} blocking finding(s)")
         for finding in findings:
             name = finding.get("name") or finding.get("message") or "(unnamed)"
-            print(f"  - [{finding.get('severity')}] {name}")
+            location = finding.get("location", {})
+            file_line = f"{location.get('file')}:{location.get('start_line')}"
+            rule_ids = ",".join(
+                identifier.get("value", "")
+                for identifier in finding.get("identifiers", [])
+            )
+            print(f"  - [{finding.get('severity')}] {file_line} ({rule_ids}) {name}")
 
     if any_blocking:
         print("Critical/High severity findings detected — failing the pipeline.")
