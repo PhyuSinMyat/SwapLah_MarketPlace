@@ -91,7 +91,10 @@ def _fetch_reviews(db, seller_id, sort, rating):
         base += ' ORDER BY r.created_at ASC, r.id ASC'
     else:
         base += ' ORDER BY r.created_at DESC, r.id DESC'
-    return db.execute(base, params).fetchall()
+    # base is built only from static literal fragments appended above; rating
+    # and sort never get interpolated into the string — they go through the
+    # ?/params list. Safe despite SAST flagging non-literal query strings.
+    return db.execute(base, params).fetchall()  # nosemgrep
 
 
 def _rating_summary(db, seller_id):

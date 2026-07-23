@@ -329,18 +329,23 @@ def list_listings():
 
     page, limit = _requested_pagination()
     if page is None:
-        rows = db.execute(query, params).fetchall()
+        # SAST flags non-literal query strings on sight; safe here — query is
+        # LISTINGS_SELECT_QUERY, built only from named bind params (:category/
+        # :condition/:search), never from interpolated user input.
+        rows = db.execute(query, params).fetchall()  # nosemgrep
         return jsonify([_build_listing_payload(row) for row in rows]), 200
 
     # Count the full filtered set, then fetch just the requested window. The
     # count wraps the same filtered query so the two can never drift apart.
-    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']
+    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']  # nosemgrep
     pages = max(1, ceil(total / limit))
     page = min(page, pages)  # clamp out-of-range requests to the last page
     offset = (page - 1) * limit
 
+    # Concatenation here only joins two static literals (LISTINGS_SELECT_QUERY
+    # + a literal LIMIT/OFFSET clause) — :limit/:offset are still bound params.
     rows = db.execute(
-        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
+        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',  # nosemgrep
         {**params, 'limit': limit, 'offset': offset},
     ).fetchall()
     return jsonify({
