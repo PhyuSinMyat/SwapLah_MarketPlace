@@ -105,10 +105,16 @@ include:
 # images. Override with an empty before_script so each analyzer runs as the
 # template intends. (semgrep-sast only passed before by luck: its image
 # happens to bundle Python.)
+#
+# All three templates default to `stage: test` (they're written to slot into
+# any pipeline that merely has a stage called "test") — pinned to `security`
+# here so the pipeline graph actually matches this file's stage grouping.
 secret_detection:
+  stage: security
   before_script: []
 
 semgrep-sast:
+  stage: security
   before_script: []
 
 # Job name for a Python-only project's analyzer, per GitLab's current
@@ -116,6 +122,7 @@ semgrep-sast:
 # graph on the first real run — GitLab has renamed this job across template
 # versions — and update this key to match if it differs.
 gemnasium-python-dependency_scanning:
+  stage: security
   before_script: []
 
 # ---------------------------------------------------------------------------
