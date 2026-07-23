@@ -116,17 +116,14 @@ secret_detection:
 semgrep-sast:
   stage: security
   before_script: []
-  variables:
-    # python_flask_rule-flask-tainted-sql-string flags every Flask-request
-    # value that reaches db.execute(), regardless of whether it lands in the
-    # literal SQL text (unsafe) or the parameterized values tuple (safe) --
-    # this codebase only ever does the latter. Verified individually: all 21
-    # findings from this rule (2026-07-23, see SECURITY_FINDINGS_LOG.md) were
-    # `execute('...WHERE id = ?', (value,))`-shaped, never string-built SQL.
-    # Excluded pipeline-wide instead of ~21 scattered nosemgrep comments
-    # across 5 files. Re-check this exclusion if the query-building style
-    # ever changes (e.g. someone starts f-string-formatting SQL text).
-    SAST_EXCLUDED_RULES: "python_flask_rule-flask-tainted-sql-string"
+  # Tried SAST_EXCLUDED_RULES here to exclude the verified-false-positive
+  # python_flask_rule-flask-tainted-sql-string rule (2026-07-23) -- confirmed
+  # by a second identical pipeline run that this GitLab instance's
+  # consolidated semgrep-based SAST analyzer does not honor that variable
+  # (findings were unchanged). Actual fix is per-line `# nosemgrep:
+  # python_flask_rule-flask-tainted-sql-string` markers at each call site
+  # (see SECURITY_FINDINGS_LOG.md) -- left this note so nobody re-tries the
+  # same dead end.
 
 # Job name for a Python-only project's analyzer, per GitLab's current
 # Dependency-Scanning template. Check the actual job name in the pipeline

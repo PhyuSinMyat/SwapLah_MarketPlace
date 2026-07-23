@@ -190,7 +190,10 @@ def edit_page(listing_id):
         return redirect('/login')
 
     db = get_db()
-    row = db.execute(
+    # SAST rule below flags any Flask-request value reaching db.execute(),
+    # even when only bound as a `?`/`:name` parameter (as at every call in
+    # this file). See SECURITY_FINDINGS_LOG.md.
+    row = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, seller_id, title, description, price, price_type, category, '
         'condition, image, status, created_at, updated_at FROM listings WHERE id = ?',
         (listing_id,),
@@ -372,7 +375,7 @@ def get_listing(listing_id):
     if guard:
         return guard
 
-    row = get_db().execute(
+    row = get_db().execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT l.id, l.seller_id, l.title, l.description, l.price, l.price_type, '
         'l.category, l.condition, l.image, l.status, l.is_deleted, l.created_at, '
         'l.updated_at, u.display_name, u.email, u.contact_number '
@@ -473,7 +476,7 @@ def edit_listing(listing_id):
         return guard
 
     db = get_db()
-    listing = db.execute(
+    listing = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, seller_id FROM listings WHERE id = ?', (listing_id,)
     ).fetchone()
     if not listing:
@@ -513,7 +516,7 @@ def delete_listing(listing_id):
         return guard
 
     db = get_db()
-    listing = db.execute(
+    listing = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, seller_id, status, is_deleted FROM listings WHERE id = ?',
         (listing_id,),
     ).fetchone()
@@ -523,7 +526,7 @@ def delete_listing(listing_id):
     if listing['seller_id'] != _current_user_id():
         return jsonify({'error': 'You do not own this listing'}), 403
 
-    db.execute(
+    db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         "UPDATE listings SET is_deleted = 1, status = 'deleted', "
         'updated_at = CURRENT_TIMESTAMP WHERE id = :listing_id',
         {'listing_id': listing_id},
