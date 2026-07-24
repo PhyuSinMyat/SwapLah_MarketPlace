@@ -4,6 +4,8 @@ Covers:
   US-23 AC3: buyer can see a completed transaction in their history
   US-23 AC4: seller can see the same completed transaction in their history
   US-43 AC1/AC2: transaction status is displayed clearly on the same page
+  US-32 AC4: a single user's buyer-side and seller-side deals both appear
+             together in their one transaction history view
 
 Skips cleanly (never fails) when Selenium, a browser, or a running dev
 server is unavailable. Run for real locally:
@@ -201,6 +203,63 @@ def test_us43_ac1_ac2_status_displayed_clearly(driver):
     # Rendered (not raw DOM) text reflects the badge's CSS text-transform,
     # so this confirms the status reads clearly as "COMPLETED" on screen.
     assert 'COMPLETED' in row_text
+
+
+# ---------------------------------------------------------------------------
+# US-32 AC4: one user's buyer- and seller-side deals appear together
+# ---------------------------------------------------------------------------
+
+def test_us32_ac4_mixed_buyer_and_seller_roles_shown_together(driver):
+    _require_server()
+    _reset_session(driver)
+
+    user_a = _register(driver, 'usera')
+    user_b = _register(driver, 'userb')
+
+    # Deal 1: user A sells to user B -> user A is the seller.
+    _login(driver, user_a)
+    listing_1 = _create_listing(driver, 'Mixed Roles Item Sold By A')
+
+    _login(driver, user_b)
+    offer_1 = _api(driver, 'POST', '/api/offers', {
+        'listing_id': listing_1,
+        'offer_type': 'price',
+        'proposed_price': 30.0,
+    })
+    assert offer_1['status'] == 201, f'offer failed: {offer_1}'
+
+    _login(driver, user_a)
+    accept_1 = _api(driver, 'PUT', f"/api/offers/{offer_1['body']['offer_id']}/accept")
+    assert accept_1['status'] == 200, f'accept failed: {accept_1}'
+
+    # Deal 2: user B sells to user A -> user A is the buyer.
+    _login(driver, user_b)
+    listing_2 = _create_listing(driver, 'Mixed Roles Item Bought By A')
+
+    _login(driver, user_a)
+    offer_2 = _api(driver, 'POST', '/api/offers', {
+        'listing_id': listing_2,
+        'offer_type': 'price',
+        'proposed_price': 20.0,
+    })
+    assert offer_2['status'] == 201, f'offer failed: {offer_2}'
+
+    _login(driver, user_b)
+    accept_2 = _api(driver, 'PUT', f"/api/offers/{offer_2['body']['offer_id']}/accept")
+    assert accept_2['status'] == 200, f'accept failed: {accept_2}'
+
+    # View user A's combined history — both deals must appear.
+    _login(driver, user_a)
+    driver.get(f'{BASE_URL}/transactions')
+
+    WebDriverWait(driver, 10).until(
+        EC.visibility_of_element_located((By.ID, 'transactions-wrap'))
+    )
+    row_text = driver.find_element(By.ID, 'transactions-body').text
+    assert 'Mixed Roles Item Sold By A' in row_text
+    assert 'Mixed Roles Item Bought By A' in row_text
+    assert 'seller' in row_text.lower()
+    assert 'buyer' in row_text.lower()
 
 
 def test_transaction_history_empty_state(driver):
