@@ -4,28 +4,33 @@ Two black-box UI tests from the Sprint 2 test plan:
   1. Sort dropdown reorders the reviews on the seller profile.
   2. Rating filter shows only matching reviews; "Clear filter" restores all.
 
-The seller profile page needs a session and auth is API-only
-(POST /api/login {email, password}); these tests log in via that endpoint and
-then drive the page. They SKIP cleanly (never fail) when Selenium, a browser, a
-running dev server, login, or seeded data is unavailable — so CI without a
-browser stays green. Run for real locally:
-    python seed_dev.py && python run.py
-    TEST_LOGIN_EMAIL=... TEST_LOGIN_PASSWORD=... pytest tests/ui/test_sort_filter_reviews.py
+Originally these needed pre-seeded dev data (seed_dev.py) and skipped
+otherwise; now self-seeding: the test builds its own users, listings, offers
+and reviews through the real APIs, so the file runs for real in CI.
+
+Review order note: two reviews created in the same second share a created_at
+(1-second resolution) — the profile query tiebreaks on id, so 'newest first'
+deterministically shows the later-posted review first.
+
+Skips cleanly (never fails) when Selenium, a browser, or a running dev server
+is unavailable. Run for real locally:
+    python run.py
+    pytest tests/ui/test_sort_filter_reviews.py -v
 """
 import os
+import uuid
 import pytest
 
 BASE_URL = os.environ.get('TEST_BASE_URL', 'http://localhost:5000')
-SELLER_ID = int(os.environ.get('TEST_SELLER_ID', '2'))
-LOGIN_EMAIL = os.environ.get('TEST_LOGIN_EMAIL', 'user1@mymail.nyp.edu.sg')
-LOGIN_PASSWORD = os.environ.get('TEST_LOGIN_PASSWORD', 'password1')
 
 selenium = pytest.importorskip('selenium', reason='selenium not installed')
 
 from selenium import webdriver  # noqa: E402
 from selenium.webdriver.common.by import By  # noqa: E402
-from selenium.webdriver.support.ui import Select  # noqa: E402
+from selenium.webdriver.support.ui import Select, WebDriverWait  # noqa: E402
 from selenium.common.exceptions import WebDriverException  # noqa: E402
+
+WAIT_SECONDS = 10
 
 
 @pytest.fixture(scope='module')
@@ -34,6 +39,7 @@ def driver():
     options.add_argument('--headless')
     options.add_argument('--no-sandbox')
     options.add_argument('--disable-dev-shm-usage')
+    options.add_argument('--window-size=1400,1000')
     try:
         drv = webdriver.Chrome(options=options)
     except WebDriverException as exc:
@@ -53,39 +59,104 @@ def _require_server():
         pytest.skip(f'No dev server reachable at {BASE_URL} — run `python run.py` first')
 
 
-def _login_and_open_profile(driver):
-    """Log in via POST /api/login, then open the seller profile.
-
-    Skips (never fails) if login or the seeded profile is unavailable.
-    """
-    _require_server()
-    driver.get(BASE_URL)  # establish cookie origin for the fetch below
-    status = driver.execute_async_script(
+def _api(driver, method, path, payload=None):
+    """Same-origin fetch from the loaded page; returns {status, body}."""
+    return driver.execute_async_script(
         "const cb = arguments[arguments.length - 1];"
-        "fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},"
-        " body: JSON.stringify({email: arguments[0], password: arguments[1]})})"
-        ".then(r => cb(r.status)).catch(() => cb(0));",
-        LOGIN_EMAIL, LOGIN_PASSWORD,
+        "fetch(arguments[1], {method: arguments[0],"
+        " headers: {'Content-Type': 'application/json'},"
+        " body: arguments[2] ? JSON.stringify(arguments[2]) : undefined})"
+        ".then(r => r.json()"
+        "  .then(j => cb({status: r.status, body: j}))"
+        "  .catch(() => cb({status: r.status, body: null})))"
+        ".catch(() => cb({status: 0, body: null}));",
+        method, path, payload,
     )
-    if status != 200:
-        pytest.skip(f'Could not log in as {LOGIN_EMAIL} (status {status}); seed dev data first')
-
-    driver.get(f'{BASE_URL}/users/{SELLER_ID}/profile')
-    if '/login' in driver.current_url:
-        pytest.skip('Profile redirected to /login — session not established')
 
 
-def _review_signature(driver):
-    """Order-sensitive signature of the visible review cards (star rows only)."""
-    sigs = []
-    for card in driver.find_elements(By.CSS_SELECTOR, 'main .card'):
-        # Only review cards carry a star row; the rating-summary card does not.
-        if card.find_elements(By.CSS_SELECTOR, '.star-filled, .star-empty'):
-            sigs.append(card.text.strip()[:60])
-    return sigs
+def _register(driver, role):
+    """Create a throwaway account via POST /api/register; returns credentials."""
+    token = uuid.uuid4().hex[:10]
+    creds = {
+        'student_id': f'S{token[:9].upper()}',
+        'first_name': 'Test',
+        'last_name': role.capitalize(),
+        'display_name': f'{role.capitalize()}{token[:6]}',
+        'email': f'ui_us20_{role}_{token}@mymail.nyp.edu.sg',
+        'contact_number': '91234567',
+        'password': 'SecurePass1',
+    }
+    resp = _api(driver, 'POST', '/api/register', creds)
+    assert resp['status'] == 201, f'register failed: {resp}'
+    return creds
+
+
+def _login(driver, creds):
+    """Log the browser session in as *creds*; returns that user's id."""
+    resp = _api(driver, 'POST', '/api/login',
+                {'email': creds['email'], 'password': creds['password']})
+    assert resp['status'] == 200, f'login failed: {resp}'
+    return resp['body']['user_id']
+
+
+def _seed_two_reviews(driver, tag):
+    """Seller with two reviews posted in order: 2★ OLD-…, then 5★ NEW-….
+
+    Returns (seller_id, old_comment, new_comment); browser stays logged in as
+    the buyer.
+    """
+    seller = _register(driver, 'seller')
+    buyer = _register(driver, 'buyer')
+    old_comment = f'OLD-{tag} first purchase'
+    new_comment = f'NEW-{tag} second purchase'
+
+    _login(driver, seller)
+    listing_ids = []
+    for i in (1, 2):
+        listing = _api(driver, 'POST', '/api/listings', {
+            'title': f'US-20 Test Item {i}',
+            'description': 'Selenium-created listing for the US-20 tests',
+            'price': 14.0,
+            'category': 'Textbooks',
+            'condition': 'Good',
+            'image': 'ui-test-placeholder.jpg',
+        })
+        assert listing['status'] == 201, f'listing failed: {listing}'
+        listing_ids.append(listing['body']['id'])
+
+    _login(driver, buyer)
+    offer_ids = []
+    for listing_id in listing_ids:
+        offer = _api(driver, 'POST', '/api/offers', {
+            'listing_id': listing_id,
+            'offer_type': 'price',
+            'proposed_price': 11.0,
+        })
+        assert offer['status'] == 201, f'offer failed: {offer}'
+        offer_ids.append(offer['body']['offer_id'])
+
+    seller_id = _login(driver, seller)
+    transaction_ids = []
+    for offer_id in offer_ids:
+        accepted = _api(driver, 'PUT', f'/api/offers/{offer_id}/accept')
+        assert accepted['status'] == 200, f'accept failed: {accepted}'
+        transaction_ids.append(accepted['body']['transaction_id'])
+
+    _login(driver, buyer)
+    for transaction_id, rating, comment in (
+        (transaction_ids[0], 2, old_comment),      # posted first → oldest
+        (transaction_ids[1], 5, new_comment),      # posted second → newest
+    ):
+        review = _api(driver, 'POST', '/api/reviews',
+                      {'transaction_id': transaction_id,
+                       'rating': rating, 'comment': comment})
+        assert review['status'] == 201, f'review failed: {review}'
+
+    return seller_id, old_comment, new_comment
 
 
 def _review_cards(driver):
+    """Only review cards carry a star row; the summary card does not."""
     return [
         card for card in driver.find_elements(By.CSS_SELECTOR, 'main .card')
         if card.find_elements(By.CSS_SELECTOR, '.star-filled, .star-empty')
@@ -97,21 +168,30 @@ def _review_cards(driver):
 # ---------------------------------------------------------------------------
 
 def test_us20_sort_dropdown_reorders_reviews(driver):
-    """Switching 'Newest first' -> 'Oldest first' changes the review order."""
-    _login_and_open_profile(driver)
-    selects = driver.find_elements(By.CSS_SELECTOR, 'select[name="sort"]')
-    if not selects:
-        pytest.skip('No sort control present — seller has no reviews to sort')
+    """Switching 'Newest first' -> 'Oldest first' reverses the review order."""
+    _require_server()
+    driver.get(BASE_URL)
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
 
-    Select(selects[0]).select_by_value('newest')
-    newest_first = _review_signature(driver)
-    if len(newest_first) < 2:
-        pytest.skip('Need >= 2 reviews seeded to assert reordering')
+    seller_id, old_comment, new_comment = _seed_two_reviews(
+        driver, uuid.uuid4().hex[:6])
 
-    Select(driver.find_element(By.CSS_SELECTOR, 'select[name="sort"]')).select_by_value('oldest')
-    oldest_first = _review_signature(driver)
+    # Default (newest first): the later-posted review appears first.
+    driver.get(f'{BASE_URL}/users/{seller_id}/profile')
+    body = driver.find_element(By.TAG_NAME, 'body').text
+    assert body.index(new_comment) < body.index(old_comment), \
+        'newest-first should list the later review first'
 
-    assert oldest_first != newest_first, 'Changing sort should reorder the reviews'
+    # Switch to oldest first — the select auto-submits on change; wait for
+    # the navigation to land before reading the reordered page.
+    Select(driver.find_element(By.CSS_SELECTOR, 'select[name="sort"]')
+           ).select_by_value('oldest')
+    WebDriverWait(driver, WAIT_SECONDS).until(
+        lambda d: 'sort=oldest' in d.current_url)
+    body = driver.find_element(By.TAG_NAME, 'body').text
+    assert body.index(old_comment) < body.index(new_comment), \
+        'oldest-first should list the earlier review first'
 
 
 # ---------------------------------------------------------------------------
@@ -119,24 +199,35 @@ def test_us20_sort_dropdown_reorders_reviews(driver):
 # ---------------------------------------------------------------------------
 
 def test_us20_rating_filter_shows_matching_and_clear_restores(driver):
-    """Filtering by 5 stars shows only 5-star reviews; 'Clear filter' restores all."""
-    _login_and_open_profile(driver)
-    rating_selects = driver.find_elements(By.CSS_SELECTOR, 'select[name="rating"]')
-    if not rating_selects:
-        pytest.skip('No rating control present — seller has no reviews to filter')
+    """Filtering by 5★ hides the 2★ review; 'Clear filter' restores both."""
+    _require_server()
+    driver.get(BASE_URL)
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
 
-    full_count = len(_review_cards(driver))
-    if full_count < 1:
-        pytest.skip('Need >= 1 review seeded to assert filtering')
+    seller_id, old_comment, new_comment = _seed_two_reviews(
+        driver, uuid.uuid4().hex[:6])
 
-    Select(rating_selects[0]).select_by_value('5')
+    driver.get(f'{BASE_URL}/users/{seller_id}/profile')
+    assert len(_review_cards(driver)) == 2
 
-    # Every visible review card must now show exactly 5 filled stars.
-    for card in _review_cards(driver):
-        assert len(card.find_elements(By.CSS_SELECTOR, '.star-filled')) == 5
+    # Filter to 5★ — only the 5★ review remains, every card shows 5 filled stars.
+    Select(driver.find_element(By.CSS_SELECTOR, 'select[name="rating"]')
+           ).select_by_value('5')
+    WebDriverWait(driver, WAIT_SECONDS).until(
+        lambda d: 'rating=5' in d.current_url)
+    body = driver.find_element(By.TAG_NAME, 'body').text
+    assert new_comment in body, '5-star review should remain visible'
+    assert old_comment not in body, '2-star review should be filtered out'
+    cards = _review_cards(driver)
+    assert len(cards) == 1
+    assert len(cards[0].find_elements(By.CSS_SELECTOR, '.star-filled')) == 5
 
     # 'Clear filter' restores the full review list.
-    clears = driver.find_elements(By.LINK_TEXT, 'Clear filter')
-    if clears:
-        clears[0].click()
-        assert len(_review_cards(driver)) >= full_count, 'Clear filter should restore all reviews'
+    driver.find_element(By.LINK_TEXT, 'Clear filter').click()
+    WebDriverWait(driver, WAIT_SECONDS).until(
+        lambda d: 'rating=5' not in d.current_url)
+    body = driver.find_element(By.TAG_NAME, 'body').text
+    assert new_comment in body and old_comment in body, \
+        'Clear filter should restore all reviews'
+    assert len(_review_cards(driver)) == 2
