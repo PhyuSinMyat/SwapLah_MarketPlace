@@ -51,6 +51,9 @@ def _cleanup_old_entries(ip, window_seconds):
 def rate_limit(max_requests=None, window_seconds=None):
     """Decorator that limits requests per IP within a time window.
 
+    Only FAILED requests (non-2xx responses) count toward the limit.
+    A successful login resets the counter for that IP.
+
     Args:
         max_requests: Maximum allowed requests in the window. Defaults to
                       RATE_LIMIT_MAX_REQUESTS env var or 5.
@@ -65,9 +68,6 @@ def rate_limit(max_requests=None, window_seconds=None):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
-            # Allow tests to disable rate limiting via app config or env var.
-            # The UI test CI job runs a real server (not the test client), so
-            # TESTING may not be set — RATE_LIMIT_DISABLED covers that case.
             from flask import current_app
             if current_app.config.get('TESTING'):
                 return func(*args, **kwargs)
@@ -84,8 +84,17 @@ def rate_limit(max_requests=None, window_seconds=None):
                         'error': 'Too many login attempts. Please try again later.'
                     }), 429
 
-                _request_log[ip].append(time.time())
+            # Execute the actual login handler
+            response = func(*args, **kwargs)
 
-            return func(*args, **kwargs)
+            # Only count failed attempts; successful login resets the counter
+            with _lock:
+                status = response[1] if isinstance(response, tuple) else response.status_code
+                if status >= 400:
+                    _request_log[ip].append(time.time())
+                else:
+                    _request_log[ip].clear()
+
+            return response
         return wrapper
     return decorator
