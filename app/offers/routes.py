@@ -476,6 +476,46 @@ def _fetch_transactions_for_user(user_id, conn):
     """, (user_id, user_id)).fetchall()
 
 
+def _fetch_transaction_by_id(transaction_id, conn):
+    """Fetch a single transaction by id, same shape as the history list."""
+    return conn.execute("""
+        SELECT
+            t.id, t.offer_id as accepted_offer_id, t.listing_id,
+            l.title as listing_title,
+            t.swap_listing_id, sl.title as swap_listing_title,
+            t.transaction_type, t.amount, t.status, t.transaction_date,
+            t.buyer_id, ub.display_name as buyer_name,
+            t.seller_id, us.display_name as seller_name
+        FROM transactions t
+        JOIN listings l ON t.listing_id = l.id
+        JOIN users ub ON t.buyer_id = ub.id
+        JOIN users us ON t.seller_id = us.id
+        LEFT JOIN listings sl ON t.swap_listing_id = sl.id
+        WHERE t.id = ?
+    """, (transaction_id,)).fetchone()
+
+
+@offers_bp.route("/api/transactions/<int:transaction_id>", methods=["GET"])
+@require_auth
+def get_transaction_detail(transaction_id):
+    """View a single transaction's status (US-43).
+
+    Only the buyer or seller in the transaction may view it — everyone
+    else gets 404 (transaction doesn't exist, from their point of view)
+    to avoid confirming a transaction id exists at all to a non-participant.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    row = _fetch_transaction_by_id(transaction_id, conn)
+    if not row or current_user_id not in (row["buyer_id"], row["seller_id"]):
+        return jsonify({"error": "Transaction not found"}), 404
+
+    txn = dict(row)
+    txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+    return jsonify(txn), 200
+
+
 @offers_bp.route("/api/transactions", methods=["GET"])
 @require_auth
 def get_transaction_history():

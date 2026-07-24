@@ -162,3 +162,30 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     if offer_type == "price":
         return "sale", price_offer, None
     return "swap", None, swap_listing_id
+
+
+# US-43: the only statuses a transaction can ever hold. Transactions in this
+# app are created already-finalised at offer-acceptance time (there is no
+# separate "place an order" step), so 'completed' is the only value any
+# real code path currently writes — 'pending'/'cancelled' are reserved for
+# a possible future dispute/cancellation flow but validated here now so the
+# status model itself doesn't drift once such a flow exists.
+VALID_TRANSACTION_STATUSES = frozenset({'pending', 'completed', 'cancelled'})
+
+
+def validate_transaction_status(status):
+    """Validate a transaction status against the allowed model (US-43 AC8).
+
+    Case-insensitive: 'COMPLETED', 'Completed', and 'completed' are all
+    treated as the same valid value, matching how app/reviews/routes.py's
+    REVIEWABLE_STATUSES check already normalises this same column.
+
+    Args:
+        status: the status value to validate
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if not status or str(status).lower() not in VALID_TRANSACTION_STATUSES:
+        return False, f"Invalid transaction status: {status!r}"
+    return True, None

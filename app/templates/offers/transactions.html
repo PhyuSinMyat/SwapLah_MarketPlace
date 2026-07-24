@@ -26,6 +26,7 @@
         <th scope="col">Counterparty</th>
         <th scope="col">Deal</th>
         <th scope="col">Type</th>
+        <th scope="col">Status</th>
         <th scope="col">Date</th>
       </tr>
     </thead>
@@ -69,6 +70,9 @@
       const roleBadge = isBuyer ? 'text-bg-info' : 'text-bg-primary';
       const counterparty = isBuyer ? txn.seller_name : txn.buyer_name;
       const date = txn.transaction_date ? txn.transaction_date.slice(0, 10) : '';
+      // US-43 AC2: status shown clearly (PENDING/COMPLETED/CANCELLED) — the
+      // stored value stays lowercase (other epics assert its exact casing),
+      // this is a display-only uppercase via CSS text-transform.
       return `
         <tr>
           <td><a href="/listings/${txn.listing_id}">${escapeHtml(txn.listing_title)}</a></td>
@@ -76,6 +80,7 @@
           <td>${escapeHtml(counterparty)}</td>
           <td>${dealSummary(txn)}</td>
           <td>${escapeHtml(txn.transaction_type)}</td>
+          <td><span class="badge text-bg-success text-uppercase">${escapeHtml(txn.status)}</span></td>
           <td>${escapeHtml(date)}</td>
         </tr>`;
     }).join('');
