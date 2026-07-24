@@ -164,6 +164,32 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     return "swap", None, swap_listing_id
 
 
+def build_my_offers_response(offers):
+    """Shape a buyer's submitted-offers list into the API response (US-33).
+
+    Pure function — takes plain dicts (already fetched from the DB) so it's
+    unit-testable without a database or Flask app context.
+
+    Args:
+        offers: list of offer dicts, already sorted newest-first
+
+    Returns:
+        dict: {"total_offers": int, "offers": list, "message": str} —
+            "message" (AC8's exact empty-state copy) is only present when
+            the buyer has never submitted an offer.
+    """
+    if not offers:
+        return {
+            "total_offers": 0,
+            "message": "You have not submitted any offers yet.",
+            "offers": []
+        }
+    return {
+        "total_offers": len(offers),
+        "offers": offers
+    }
+
+
 # US-43: the only statuses a transaction can ever hold. Transactions in this
 # app are created already-finalised at offer-acceptance time (there is no
 # separate "place an order" step), so 'completed' is the only value any

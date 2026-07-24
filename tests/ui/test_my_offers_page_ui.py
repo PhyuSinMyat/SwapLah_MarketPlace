@@ -1,8 +1,12 @@
-"""Selenium UI tests — GET /offers/mine, the buyer's own-offers page.
+"""Selenium UI tests — GET /offers/mine (aliased at /my-offers), the buyer's
+own-offers page.
 
 Covers:
   US-22 AC4: buyer can see their offer's status change to REJECTED without
              needing listing-owner access.
+  US-33 AC2/AC4: listing title, seller name, offer type, and swap item
+             details are all displayed for both price and swap offers.
+  US-33 AC1: the /my-offers alias renders the identical page.
 
 Skips cleanly (never fails) when Selenium, a browser, or a running dev
 server is unavailable. Run for real locally:
@@ -161,7 +165,7 @@ def test_my_offers_page_empty_state(driver):
         EC.visibility_of_element_located((By.ID, 'empty'))
     )
     body = driver.find_element(By.TAG_NAME, 'body').text
-    assert "haven't made any offers" in body
+    assert "You have not submitted any offers yet." in body
 
 
 def test_my_offers_page_unauthenticated_redirects_to_login(driver):
@@ -171,3 +175,81 @@ def test_my_offers_page_unauthenticated_redirects_to_login(driver):
     driver.get(f'{BASE_URL}/offers/mine')
 
     WebDriverWait(driver, 10).until(EC.url_contains('/login'))
+
+
+# ---------------------------------------------------------------------------
+# US-33 AC2/AC4: listing, seller, type, and swap item details all shown
+# ---------------------------------------------------------------------------
+
+def test_us33_ac2_ac4_price_and_swap_offer_details_displayed(driver):
+    _require_server()
+    _reset_session(driver)
+
+    seller = _register(driver, 'seller')
+    buyer = _register(driver, 'buyer')
+
+    _login(driver, seller)
+    price_listing_id = _create_listing(driver, 'US33 Price Target Item')
+
+    _login(driver, buyer)
+    swap_listing_id = _create_listing(driver, 'US33 Buyer Swap Item')
+    price_offer = _api(driver, 'POST', '/api/offers', {
+        'listing_id': price_listing_id,
+        'offer_type': 'price',
+        'proposed_price': 12.5,
+    })
+    assert price_offer['status'] == 201, f'price offer failed: {price_offer}'
+
+    _login(driver, seller)
+    swap_target_id = _create_listing(driver, 'US33 Swap Target Item')
+
+    _login(driver, buyer)
+    swap_offer = _api(driver, 'POST', '/api/offers', {
+        'listing_id': swap_target_id,
+        'offer_type': 'swap',
+        'swap_listing_id': swap_listing_id,
+    })
+    assert swap_offer['status'] == 201, f'swap offer failed: {swap_offer}'
+
+    driver.get(f'{BASE_URL}/offers/mine')
+    WebDriverWait(driver, 10).until(
+        EC.visibility_of_element_located((By.ID, 'offers-wrap'))
+    )
+    row_text = driver.find_element(By.ID, 'offers-body').text
+
+    assert 'US33 Price Target Item' in row_text
+    assert 'US33 Swap Target Item' in row_text
+    assert 'Price' in row_text
+    assert 'Swap' in row_text
+    assert '$12.50' in row_text
+    assert 'US33 Buyer Swap Item' in row_text
+
+
+# ---------------------------------------------------------------------------
+# US-33 AC1: /my-offers renders the same page as /offers/mine
+# ---------------------------------------------------------------------------
+
+def test_us33_my_offers_alias_renders_same_page(driver):
+    _require_server()
+    _reset_session(driver)
+
+    seller = _register(driver, 'seller')
+    buyer = _register(driver, 'buyer')
+
+    _login(driver, seller)
+    listing_id = _create_listing(driver, 'My Offers Alias Test Item')
+
+    _login(driver, buyer)
+    offer = _api(driver, 'POST', '/api/offers', {
+        'listing_id': listing_id,
+        'offer_type': 'price',
+        'proposed_price': 8.0,
+    })
+    assert offer['status'] == 201, f'offer failed: {offer}'
+
+    driver.get(f'{BASE_URL}/my-offers')
+    WebDriverWait(driver, 10).until(
+        EC.visibility_of_element_located((By.ID, 'offers-wrap'))
+    )
+    row_text = driver.find_element(By.ID, 'offers-body').text
+    assert 'My Offers Alias Test Item' in row_text
