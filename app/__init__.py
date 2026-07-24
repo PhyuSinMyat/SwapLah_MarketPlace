@@ -82,6 +82,11 @@ def create_app(test_config=None):
         if flask_request.method in ('POST', 'PUT', 'DELETE'):
             # Only enforce on API endpoints — page routes use GET redirects.
             if flask_request.path.startswith('/api/'):
+                # Skip enforcement for requests with no body (e.g. action
+                # endpoints like /api/admin/reports/<id>/remove that take no
+                # payload). content_length is None or 0 when no body is sent.
+                if not flask_request.content_length:
+                    return None
                 content_type = flask_request.content_type or ''
                 allowed = (
                     'application/json' in content_type

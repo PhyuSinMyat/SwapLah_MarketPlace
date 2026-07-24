@@ -24,6 +24,7 @@ from app.db import get_db
 from . import reviews_bp
 from .utils import (
     calculate_average_rating,
+    calculate_rating_breakdown,
     parse_review_filters,
     validate_rating,
     enforce_review_authorisation,
@@ -98,15 +99,16 @@ def _fetch_reviews(db, seller_id, sort, rating):
 
 
 def _rating_summary(db, seller_id):
-    """Overall average (1 dp) + total count across ALL of a seller's reviews.
+    """Overall average (1 dp), total count and per-star breakdown (US-30).
 
-    Computed independently of any sort/rating filter so the headline trust
-    metrics stay stable when the displayed list is filtered (US-09 AC1/AC5).
+    Computed across ALL of a seller's reviews, independently of any sort/rating
+    filter, so the headline trust metrics stay stable when the displayed list
+    is filtered (US-09 AC1/AC5, US-30 AC1/AC2).
     """
     rows = db.execute(
         'SELECT rating FROM reviews WHERE reviewee_id = ?', (seller_id,)
     ).fetchall()
-    return calculate_average_rating(rows), len(rows)
+    return calculate_average_rating(rows), len(rows), calculate_rating_breakdown(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -140,13 +142,15 @@ def get_seller_reviews(seller_id):
     if err:
         return jsonify({'error': err}), 400
 
-    # average + count = ALL reviews (overall trust metric); list = filtered view
-    average, total = _rating_summary(db, seller_id)
+    # average + count + breakdown = ALL reviews (overall trust metrics);
+    # list = filtered view
+    average, total, breakdown = _rating_summary(db, seller_id)
     rows = _fetch_reviews(db, seller_id, sort, rating)
 
     return jsonify({
         'average_rating': average,
         'review_count': total,
+        'rating_breakdown': breakdown,
         'reviews': _build_review_list(rows),
     }), 200
 
@@ -167,17 +171,21 @@ def seller_profile(seller_id):
     # even when only bound as a `?` parameter (as here and below). See
     # SECURITY_FINDINGS_LOG.md.
     seller = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
-        'SELECT id, display_name FROM users WHERE id = ?', (seller_id,)
+        'SELECT id, display_name, account_status FROM users WHERE id = ?',
+        (seller_id,),
     ).fetchone()
     if not seller:
         return 'Not found', 404
+    if seller['account_status'] != 'active':
+        # US-30 AC5: suspended (or otherwise deactivated) seller → 404.
+        return 'This user is no longer active.', 404
 
     # Reuse the same query + filter logic as the US-09 API (DRY). A page should
     # not 400 on a stray query string, so invalid params fall back to defaults.
     sort, rating, err = parse_review_filters(request.args)
     if err:
         sort, rating = 'newest', None
-    average, total = _rating_summary(db, seller_id)
+    average, total, breakdown = _rating_summary(db, seller_id)
     rows = _fetch_reviews(db, seller_id, sort, rating)
 
     return render_template(
@@ -186,6 +194,7 @@ def seller_profile(seller_id):
         reviews=[dict(r) for r in rows],
         average_rating=average,
         review_count=total,
+        rating_breakdown=breakdown,
     )
 
 
@@ -266,3 +275,40 @@ def submit_review():
         # UNIQUE(transaction_id, reviewer_id) constraint catches it).
         return jsonify({'error': 'You have already reviewed this transaction'}), 409
     return jsonify({'message': 'Review submitted successfully'}), 201
+
+
+# ---------------------------------------------------------------------------
+# US-29  GET /transactions/<transaction_id>/review — leave-review form page
+# ---------------------------------------------------------------------------
+
+@reviews_bp.route('/transactions/<int:transaction_id>/review', methods=['GET'])
+def leave_review_page(transaction_id):
+    """US-29: form page to review the other party of one transaction.
+
+    Only renders the form; the submit itself goes through POST /api/reviews,
+    which stays the single source of truth for status/duplicate/rating rules
+    (those errors are shown inline by the page's JS on submit).
+    """
+    guard = _page_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    transaction = _get_transaction(db, transaction_id)
+    if not transaction:
+        return 'Transaction not found', 404
+
+    reviewee_id = enforce_review_authorisation(transaction, _current_user_id())
+    if reviewee_id is None:
+        return 'You are not a participant in this transaction', 403
+
+    reviewee = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT id, display_name FROM users WHERE id = ?', (reviewee_id,)
+    ).fetchone()
+
+    return render_template(
+        'reviews/leave_review.html',
+        transaction_id=transaction_id,
+        reviewee=dict(reviewee) if reviewee else
+        {'id': reviewee_id, 'display_name': 'this user'},
+    )

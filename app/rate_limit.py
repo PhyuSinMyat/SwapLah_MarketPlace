@@ -65,6 +65,11 @@ def rate_limit(max_requests=None, window_seconds=None):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
+            # Allow tests to disable rate limiting via app config.
+            from flask import current_app
+            if current_app.config.get('TESTING'):
+                return func(*args, **kwargs)
+
             ip = _get_client_ip()
 
             with _lock:
