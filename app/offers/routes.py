@@ -483,3 +483,52 @@ def get_transaction_history():
 
 
 # Additional routes will be added in subsequent steps
+
+
+def _validate_offer_rejection(offer, current_user_id):
+    """Validate offer can be rejected (ownership, status).
+
+    Returns: error_response or None
+    """
+    if not offer:
+        return jsonify({"error": "Offer not found"}), 404
+
+    if offer["seller_id"] != current_user_id:
+        return jsonify({"error": "Only listing owner can reject offers"}), 403
+
+    if offer["status"] != "pending":
+        return jsonify({
+            "error": f"This offer has already been {offer['status']}"
+        }), 409
+
+    return None
+
+
+@offers_bp.route("/offers/<int:offer_id>/reject", methods=["PUT"])
+@require_auth
+def reject_offer(offer_id):
+    """Reject a pending offer (A01:2025 — enforces ownership check).
+
+    Only the listing owner can reject offers on their listing. The offer
+    must still be in 'pending' status.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    offer = _get_offer_with_listing(offer_id, conn)
+    error_response = _validate_offer_rejection(offer, current_user_id)
+    if error_response:
+        return error_response
+
+    conn.execute(
+        """UPDATE offers
+           SET status = 'rejected', updated_at = datetime('now')
+           WHERE id = ?""",
+        (offer_id,)
+    )
+    conn.commit()
+
+    return jsonify({
+        "message": "Offer rejected successfully",
+        "offer_id": offer_id
+    }), 200

@@ -68,6 +68,7 @@ ui-test:
   variables:
     SECRET_KEY: "ci-ui-test-secret"
     DATABASE: "ui_test.db"
+    RATE_LIMIT_DISABLED: "true"
   script:
     # Run without the debug reloader (no second process to lose track of) so
     # $! reliably identifies the process actually holding the port.
