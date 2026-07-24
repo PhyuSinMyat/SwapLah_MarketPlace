@@ -19,7 +19,12 @@ from flask import jsonify
 
 from app.db import get_db
 from . import admin_bp
-from .routes import admin_required
+from .routes import admin_required, _acting_admin_id
+from .utils import (
+    record_admin_action,
+    ACTION_RESTORE_LISTING,
+    TARGET_TYPE_LISTING,
+)
 
 # US-28 AC4/AC5/AC6: exact user-facing strings (asserted verbatim by the tests).
 LISTING_NOT_FOUND = 'Listing not found.'
@@ -98,4 +103,11 @@ def restore_listing(listing_id):
         (listing_id,),
     )
     db.commit()
+
+    # US-35 AC4: success path only — below the 404 (not found) and the 409
+    # (already active) rejections above, so a refused restore is never logged.
+    record_admin_action(
+        db, _acting_admin_id(), ACTION_RESTORE_LISTING, TARGET_TYPE_LISTING,
+        listing_id, listing['title'],
+    )
     return jsonify({'message': f"Listing '{listing['title']}' restored"}), 200
