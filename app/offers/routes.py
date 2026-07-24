@@ -4,6 +4,7 @@ POST /api/offers              — Submit a price or swap offer
 GET  /api/offers/listing/<id> — View pending offers for a listing (seller only)
 PUT  /api/offers/<id>/accept  — Accept an offer (seller only)
 PUT  /api/offers/<id>/reject  — Reject an offer (seller only)
+GET  /api/offers/mine          — View own submitted offers (buyer only)
 GET  /api/transactions        — View transaction history
 """
 
@@ -14,7 +15,8 @@ from app.offers.validators import (
     validate_price_offer,
     validate_swap_listing_id,
     validate_offer_ownership,
-    validate_offer_type
+    validate_offer_type,
+    validate_offer_rejection
 )
 
 offers_bp = Blueprint("offers", __name__, url_prefix="/api")
@@ -256,11 +258,12 @@ def get_listing_offers(listing_id):
 
 
 def _get_offer_with_listing(offer_id, conn):
-    """Fetch offer with listing details for acceptance validation."""
+    """Fetch offer with listing details for acceptance/rejection validation."""
     return conn.execute("""
         SELECT
             o.*,
-            l.seller_id, l.title as listing_title, l.status as listing_status
+            l.seller_id, l.title as listing_title, l.status as listing_status,
+            l.is_deleted as listing_is_deleted
         FROM offers o
         JOIN listings l ON o.listing_id = l.id
         WHERE o.id = ?
@@ -373,6 +376,81 @@ def accept_offer(offer_id):
         return jsonify({
             "error": "Failed to accept offer. Please try again."
         }), 500
+
+
+@offers_bp.route("/offers/<int:offer_id>/reject", methods=["PUT"])
+@require_auth
+def reject_offer(offer_id):
+    """Reject a pending offer (US-22).
+
+    All 9 acceptance criteria covered. Unlike accept, rejection only
+    touches the single offer — other pending offers on the same listing
+    are left untouched (AC2), the listing itself stays active (AC3), and
+    no transaction record is created (AC5).
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    # AC6, AC7, AC8: Validate offer can be rejected
+    offer = _get_offer_with_listing(offer_id, conn)
+    is_valid, error, status_code = validate_offer_rejection(offer, current_user_id)
+    if not is_valid:
+        return jsonify({"error": error}), status_code
+
+    try:
+        # AC1, AC2: Reject only this offer, leave every other offer untouched
+        conn.execute(
+            """UPDATE offers
+               SET status = 'rejected', updated_at = datetime('now')
+               WHERE id = ?""",
+            (offer_id,)
+        )
+        conn.commit()
+
+        return jsonify({
+            "message": "Offer rejected successfully",
+            "offer_id": offer_id,
+            "status": "rejected"
+        }), 200
+
+    except (ValueError, TypeError, KeyError):
+        conn.rollback()
+        return jsonify({
+            "error": "Failed to reject offer. Please try again."
+        }), 500
+
+
+def _fetch_offers_for_buyer(buyer_id, conn):
+    """Fetch all offers submitted by a buyer, across listings, newest first."""
+    return conn.execute("""
+        SELECT
+            o.id, o.listing_id, o.offer_type, o.price_offer,
+            o.swap_listing_id, o.status, o.created_at, o.updated_at,
+            l.title as listing_title
+        FROM offers o
+        JOIN listings l ON o.listing_id = l.id
+        WHERE o.buyer_id = ?
+        ORDER BY o.created_at DESC
+    """, (buyer_id,)).fetchall()
+
+
+@offers_bp.route("/offers/mine", methods=["GET"])
+@require_auth
+def get_my_offers():
+    """View the current user's own submitted offers (US-22 AC4).
+
+    Lets a buyer see when their offer status has changed to REJECTED
+    (or ACCEPTED/PENDING) without needing listing-owner access.
+    """
+    buyer_id = get_current_user_id()
+    conn = get_db()
+
+    offers = _fetch_offers_for_buyer(buyer_id, conn)
+
+    return jsonify({
+        "total_offers": len(offers),
+        "offers": [dict(offer) for offer in offers]
+    }), 200
 
 
 # Additional routes will be added in subsequent steps

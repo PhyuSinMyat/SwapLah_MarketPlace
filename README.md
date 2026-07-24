@@ -32,7 +32,7 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── db.py                 DB connection helpers + schema init
 │   ├── auth/                 Auth & Profile epic (US-01/04)
 │   ├── listings/             Listings epic (US-06/07)
-│   ├── offers/               Offers & Transactions epic (US-02/03/12/13)
+│   ├── offers/               Offers & Transactions epic (US-02/03/12/13/22)
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20/29/30)
 │   ├── admin/                Admin Management epic (US-08)
 │   ├── reports/              Reports epic (US-05/15/18)
@@ -130,12 +130,14 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/listings` | public | View all active listings |
 | GET | `/api/listings/<id>` | public | View single listing details |
 
-### Offers & Transactions (US-02, US-03, US-12, US-13)
+### Offers & Transactions (US-02, US-03, US-12, US-13, US-22)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/offers` | required | US-02/03 — Submit price or swap offer |
 | GET | `/api/offers/listing/<id>` | required | US-12 — View pending offers (seller only) |
 | PUT | `/api/offers/<id>/accept` | required | US-13 — Accept offer + auto-reject others |
+| PUT | `/api/offers/<id>/reject` | required | US-22 — Reject a single pending offer |
+| GET | `/api/offers/mine` | required | US-22 — View own submitted offers (buyer) |
 
 ### Reviews & Trust (US-09, US-10, US-19/US-29, US-20, US-30)
 | Method | Endpoint | Auth | Description |
