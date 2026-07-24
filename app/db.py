@@ -275,6 +275,28 @@ def _create_active_sessions_table(db):
     """)
 
 
+def _create_admin_actions_table(db):
+    """Immutable audit trail of admin moderation actions (US-35).
+
+    One row per completed action. `admin_id` is always resolved from the
+    server session, never from request data, so attribution cannot be
+    spoofed. `target_label` snapshots a human-readable description of the
+    target (listing title, user display name) at the time of the action so
+    the log stays readable even after the target row changes or is deleted.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS admin_actions (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            admin_id     INTEGER NOT NULL REFERENCES users(id),
+            action_type  TEXT    NOT NULL,
+            target_type  TEXT    NOT NULL,
+            target_id    INTEGER NOT NULL,
+            target_label TEXT    NOT NULL,
+            performed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 def init_db():
     """Create all tables (idempotent — uses IF NOT EXISTS)."""
     db = get_db()
@@ -288,6 +310,7 @@ def init_db():
     _create_reports_table(db)
     _create_token_blacklist_table(db)
     _create_active_sessions_table(db)
+    _create_admin_actions_table(db)
     db.commit()
 
 
