@@ -143,6 +143,28 @@ def _create_review_responses_table(db):
     """)
 
 
+def _create_review_reports_table(db):
+    """Reports against a review (US-50) — distinct from listing `reports`.
+
+    UNIQUE(review_id, reporter_id) enforces one report per user per review at
+    the database level (US-50 AC4 / DoD). Review reports keep their own table
+    rather than overloading the listing `reports` table (whose listing_id is
+    NOT NULL and whose admin actions are listing-specific).
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS review_reports (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            review_id    INTEGER NOT NULL REFERENCES reviews(id),
+            reporter_id  INTEGER NOT NULL REFERENCES users(id),
+            reason       TEXT    NOT NULL,
+            description  TEXT    NOT NULL,
+            status       TEXT    NOT NULL DEFAULT 'PENDING',
+            submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(review_id, reporter_id)
+        )
+    """)
+
+
 def _create_listings_table(db):
     """Schema for the Listings epic (US-06 Create, US-07 Edit).
 
@@ -303,6 +325,7 @@ def init_db():
     _create_stub_tables(db)
     _create_reviews_table(db)
     _create_review_responses_table(db)
+    _create_review_reports_table(db)
     _create_listings_table(db)
     _migrate_listings_columns(db)
     _migrate_transactions_columns(db)
