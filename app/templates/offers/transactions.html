@@ -7,9 +7,9 @@
 {# ── Loading state ── #}
 <div id="loading" class="text-muted py-5 text-center">Loading your transactions…</div>
 
-{# ── Empty state (US-23: no completed deals yet) ── #}
+{# ── Empty state (US-32 AC5: exact copy from the API's own message field) ── #}
 <div id="empty" class="text-center py-5 d-none">
-  <p class="text-muted mb-3">You have no completed transactions yet.</p>
+  <p id="empty-message" class="text-muted mb-3">You have no completed transactions yet.</p>
   <a href="/listings" class="btn btn-primary">Browse the marketplace</a>
 </div>
 
@@ -54,9 +54,12 @@
     return '$' + Number(txn.amount).toFixed(2);
   }
 
-  function renderTransactions(transactions) {
+  function renderTransactions(transactions, emptyMessage) {
     hide('loading');
     if (!transactions.length) {
+      if (emptyMessage) {
+        document.getElementById('empty-message').textContent = emptyMessage;
+      }
       show('empty');
       return;
     }
@@ -110,7 +113,7 @@
     }
 
     const data = await resp.json();
-    renderTransactions(data.transactions);
+    renderTransactions(data.transactions, data.message);
   }
 
   loadTransactions();

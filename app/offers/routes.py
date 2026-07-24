@@ -31,7 +31,8 @@ from app.offers.validators import (
     validate_offer_acceptance,
     validate_offer_rejection,
     derive_transaction_fields,
-    build_my_offers_response
+    build_my_offers_response,
+    build_transaction_history_response
 )
 
 offers_bp = Blueprint("offers", __name__)
@@ -486,7 +487,7 @@ def _fetch_transactions_for_user(user_id, conn):
         JOIN users us ON t.seller_id = us.id
         LEFT JOIN listings sl ON t.swap_listing_id = sl.id
         WHERE t.buyer_id = ? OR t.seller_id = ?
-        ORDER BY t.transaction_date DESC
+        ORDER BY t.transaction_date DESC, t.id DESC
     """, (user_id, user_id)).fetchall()
 
 
@@ -533,10 +534,13 @@ def get_transaction_detail(transaction_id):
 @offers_bp.route("/api/transactions", methods=["GET"])
 @require_auth
 def get_transaction_history():
-    """View the current user's completed transaction history (US-23).
+    """View the current user's completed transaction history (US-23, US-32).
 
     A single shared endpoint covers both AC3 (buyer view) and AC4 (seller
     view) — each transaction row is tagged with the caller's role in it.
+    Rows are already ordered newest-first by _fetch_transactions_for_user
+    (US-32 AC3), and cover both buyer- and seller-side deals for the same
+    user (US-32 AC4).
     """
     current_user_id = get_current_user_id()
     conn = get_db()
@@ -549,10 +553,7 @@ def get_transaction_history():
         txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
         transactions.append(txn)
 
-    return jsonify({
-        "total_transactions": len(transactions),
-        "transactions": transactions
-    }), 200
+    return jsonify(build_transaction_history_response(transactions)), 200
 
 
 # ---------------------------------------------------------------------------

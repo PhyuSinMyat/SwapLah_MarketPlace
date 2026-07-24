@@ -190,6 +190,32 @@ def build_my_offers_response(offers):
     }
 
 
+def build_transaction_history_response(transactions):
+    """Shape a user's transaction history into the API response (US-32).
+
+    Pure function — same reasoning as build_my_offers_response(): a plain
+    list of dicts in, a plain envelope dict out, no Flask/DB dependency.
+
+    Args:
+        transactions: list of transaction dicts, already sorted newest-first
+
+    Returns:
+        dict: {"total_transactions": int, "transactions": list, "message":
+            str} — "message" (AC5's exact empty-state copy) is only
+            present when the user has no completed transactions at all.
+    """
+    if not transactions:
+        return {
+            "total_transactions": 0,
+            "message": "You have no completed transactions yet.",
+            "transactions": []
+        }
+    return {
+        "total_transactions": len(transactions),
+        "transactions": transactions
+    }
+
+
 # US-43: the only statuses a transaction can ever hold. Transactions in this
 # app are created already-finalised at offer-acceptance time (there is no
 # separate "place an order" step), so 'completed' is the only value any
