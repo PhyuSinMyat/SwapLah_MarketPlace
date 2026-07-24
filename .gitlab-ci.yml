@@ -6,7 +6,17 @@
 # immediately and correctly if any individual stage fails").
 #
 # Secrets: never hardcode. Set SECRET_KEY in GitLab → Settings → CI/CD → Variables
-# (masked + protected). Tests inject their own key, so CI test jobs don't need it.
+# (masked + protected) for real deployments. unit-test/api-test/coverage never
+# touch it — pytest's conftest.py injects its own literal test key directly via
+# create_app(test_config), bypassing the OS environment entirely.
+#
+# ui-test is the one job that does need a real env var (it runs the app as an
+# actual subprocess via `python -c "...create_app().run(...)"`, not through
+# pytest's test_config). Its value comes from the CI_UI_TEST_SECRET_KEY GitLab
+# CI/CD variable (Settings → CI/CD → Variables) — NOT the same variable as the
+# protected production SECRET_KEY above, because that one is scoped to
+# protected branches only and wouldn't be available on feature-branch/MR
+# pipelines, which is exactly where ui-test needs to run.
 
 stages:
   - lint
@@ -66,7 +76,7 @@ ui-test:
     - apt-get update -qq && apt-get install -y -qq chromium chromium-driver
     - export PATH="/usr/lib/chromium-browser:$PATH"
   variables:
-    SECRET_KEY: "ci-ui-test-secret"
+    SECRET_KEY: $CI_UI_TEST_SECRET_KEY
     DATABASE: "ui_test.db"
     RATE_LIMIT_DISABLED: "true"
   script:
