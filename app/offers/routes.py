@@ -4,8 +4,13 @@ POST /api/offers              — Submit a price or swap offer
 GET  /api/offers/listing/<id> — View pending offers for a listing (seller only)
 PUT  /api/offers/<id>/accept  — Accept an offer (seller only)
 PUT  /api/offers/<id>/reject  — Reject an offer (seller only)
-GET  /api/offers/mine          — View own submitted offers (buyer only)
+GET  /api/offers/mine         — View own submitted offers (buyer only)
 GET  /api/transactions        — View transaction history
+
+No blueprint-level url_prefix (matching listings_bp/reviews_bp) — each
+route spells out its own full "/api/..." path instead, so a future page
+route (e.g. a server-rendered "my offers" view) can share this blueprint
+without colliding with its JSON counterpart.
 """
 
 from flask import Blueprint, jsonify, request
@@ -21,7 +26,7 @@ from app.offers.validators import (
     derive_transaction_fields
 )
 
-offers_bp = Blueprint("offers", __name__, url_prefix="/api")
+offers_bp = Blueprint("offers", __name__)
 
 
 def _validate_listing(listing_id, buyer_id, conn):
@@ -137,7 +142,7 @@ def _handle_swap_offer(listing_id, buyer_id, swap_listing_id, conn):
     }), 201
 
 
-@offers_bp.route("/offers", methods=["POST"])
+@offers_bp.route("/api/offers", methods=["POST"])
 @require_auth
 def submit_offer():
     """Submit a price or swap offer (US-02, US-03).
@@ -215,7 +220,7 @@ def _fetch_offers_for_listing(listing_id, status_filter, conn):
     """, (listing_id, status_filter)).fetchall()
 
 
-@offers_bp.route("/offers/listing/<int:listing_id>", methods=["GET"])
+@offers_bp.route("/api/offers/listing/<int:listing_id>", methods=["GET"])
 @require_auth
 def get_listing_offers(listing_id):
     """View all pending offers for a listing (US-12).
@@ -315,7 +320,7 @@ def _create_transaction(offer, conn):
     return cursor.lastrowid, transaction_type
 
 
-@offers_bp.route("/offers/<int:offer_id>/accept", methods=["PUT"])
+@offers_bp.route("/api/offers/<int:offer_id>/accept", methods=["PUT"])
 @require_auth
 def accept_offer(offer_id):
     """Accept an offer and auto-reject all others (US-13).
@@ -358,7 +363,7 @@ def accept_offer(offer_id):
         }), 500
 
 
-@offers_bp.route("/offers/<int:offer_id>/reject", methods=["PUT"])
+@offers_bp.route("/api/offers/<int:offer_id>/reject", methods=["PUT"])
 @require_auth
 def reject_offer(offer_id):
     """Reject a pending offer (US-22).
@@ -414,7 +419,7 @@ def _fetch_offers_for_buyer(buyer_id, conn):
     """, (buyer_id,)).fetchall()
 
 
-@offers_bp.route("/offers/mine", methods=["GET"])
+@offers_bp.route("/api/offers/mine", methods=["GET"])
 @require_auth
 def get_my_offers():
     """View the current user's own submitted offers (US-22 AC4).
@@ -457,7 +462,7 @@ def _fetch_transactions_for_user(user_id, conn):
     """, (user_id, user_id)).fetchall()
 
 
-@offers_bp.route("/transactions", methods=["GET"])
+@offers_bp.route("/api/transactions", methods=["GET"])
 @require_auth
 def get_transaction_history():
     """View the current user's completed transaction history (US-23).
