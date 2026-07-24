@@ -52,7 +52,12 @@ def parse_review_filters(args):
     if sort not in VALID_SORT_VALUES:
         return None, None, f"sort must be one of {sorted(VALID_SORT_VALUES)}"
 
-    if rating_raw is not None:
+    # An EMPTY rating param means "no filter", not an invalid value: the
+    # profile page's filter form always submits rating= (the "All ratings"
+    # option) alongside sort=, and treating '' as invalid silently reset the
+    # whole filter set to defaults — which made the sort dropdown a no-op.
+    # Caught by the US-20 Selenium test once it ran against the real page.
+    if rating_raw:
         if not rating_raw.isdigit() or int(rating_raw) not in VALID_RATING_VALUES:
             return None, None, "rating must be an integer between 1 and 5"
         return sort, int(rating_raw), None
