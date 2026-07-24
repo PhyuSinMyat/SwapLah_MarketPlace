@@ -8,6 +8,7 @@ from app.reviews.utils import (
     calculate_average_rating,
     calculate_rating_breakdown,
     parse_review_filters,
+    validate_response_text,
 )
 
 
@@ -105,6 +106,49 @@ def test_us30_breakdown_counts_match_total():
 def test_us30_breakdown_ignores_out_of_range_defensively():
     """A junk rating can't occur (DB CHECK) but must not crash the page."""
     assert calculate_rating_breakdown(_r(5, 99)) == {5: 1, 4: 0, 3: 0, 2: 0, 1: 0}
+
+
+# ---------------------------------------------------------------------------
+# validate_response_text — US-39 (AC4 empty, AC5 length)
+# ---------------------------------------------------------------------------
+
+def test_us39_ac4_missing_text_rejected():
+    """AC4: absent body field (None) → validation error."""
+    assert validate_response_text(None) is not None
+
+
+def test_us39_ac4_empty_string_rejected():
+    assert validate_response_text('') is not None
+
+
+def test_us39_ac4_whitespace_only_rejected():
+    """AC4: whitespace-only text is treated as empty."""
+    assert validate_response_text('   \n\t  ') is not None
+
+
+def test_us39_ac4_non_string_rejected():
+    """JSON numbers/bools/lists must not crash — rejected as invalid."""
+    for bad in (42, True, ['x'], {'text': 'x'}):
+        assert validate_response_text(bad) is not None
+
+
+def test_us39_ac5_501_chars_rejected():
+    """AC5: one character over the 500 limit → validation error."""
+    assert validate_response_text('x' * 501) is not None
+
+
+def test_us39_ac5_exactly_500_chars_allowed():
+    """AC5 boundary: exactly 500 characters is valid (limit is inclusive)."""
+    assert validate_response_text('x' * 500) is None
+
+
+def test_us39_valid_text_passes():
+    assert validate_response_text('Thanks for the kind review!') is None
+
+
+def test_us39_surrounding_whitespace_not_counted():
+    """Whitespace around the text is trimmed before the length check."""
+    assert validate_response_text('  ' + 'x' * 500 + '  ') is None
 
 
 # ---------------------------------------------------------------------------

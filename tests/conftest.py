@@ -74,13 +74,27 @@ def seed_user(db, user_id, display_name='Test User', email=None,
     db.commit()
 
 
-def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED'):
-    """Insert a transaction row.  status='ACCEPTED' is the valid state for reviews."""
-    db.execute(
-        'INSERT INTO transactions (id, listing_id, buyer_id, seller_id, status) '
-        'VALUES (?, ?, ?, ?, ?)',
-        (txn_id, 1, buyer_id, seller_id, status),
-    )
+def seed_transaction(db, txn_id, buyer_id, seller_id, status='ACCEPTED',
+                     listing_id=1, transaction_date=None):
+    """Insert a transaction row.  status='ACCEPTED' is the valid state for reviews.
+
+    *listing_id* / *transaction_date* (US-40) let tests point the transaction
+    at a seeded listing and control its date for ordering assertions; defaults
+    keep the original behaviour (listing 1, DB-default timestamp).
+    """
+    if transaction_date is not None:
+        db.execute(
+            'INSERT INTO transactions '
+            '(id, listing_id, buyer_id, seller_id, status, transaction_date) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            (txn_id, listing_id, buyer_id, seller_id, status, transaction_date),
+        )
+    else:
+        db.execute(
+            'INSERT INTO transactions (id, listing_id, buyer_id, seller_id, status) '
+            'VALUES (?, ?, ?, ?, ?)',
+            (txn_id, listing_id, buyer_id, seller_id, status),
+        )
     db.commit()
 
 
