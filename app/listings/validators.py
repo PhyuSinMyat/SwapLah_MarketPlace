@@ -33,6 +33,10 @@ DEFAULT_PRICE_TYPE = 'fixed'
 # and image is handled separately because it can arrive as an uploaded file.
 REQUIRED_CREATE_FIELDS = ('title', 'description', 'category', 'condition')
 
+# Maximum lengths for text fields (A05:2025 — bounds input to prevent abuse).
+MAX_TITLE_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 2000
+
 # Fields a seller may change when editing (US-07 — image is not editable here).
 # price/price_type are validated together via resolve_price.
 EDITABLE_FIELDS = ('title', 'description', 'price', 'category', 'condition')
@@ -159,6 +163,14 @@ def validate_create(data, has_image):
     if not has_image:
         return 'image is required'
 
+    # Length limits — prevent oversized input (A05:2025 / A06:2025).
+    title = data.get('title', '')
+    if isinstance(title, str) and len(title.strip()) > MAX_TITLE_LENGTH:
+        return f'title must not exceed {MAX_TITLE_LENGTH} characters'
+    description = data.get('description', '')
+    if isinstance(description, str) and len(description.strip()) > MAX_DESCRIPTION_LENGTH:
+        return f'description must not exceed {MAX_DESCRIPTION_LENGTH} characters'
+
     return (
         validate_category(data.get('category'))
         or validate_condition(data.get('condition'))
@@ -190,6 +202,16 @@ def validate_edit(data):
             continue
         if _is_blank(data.get(field)):
             return f'{field} cannot be blank'
+
+    # Length limits — prevent oversized input (A05:2025 / A06:2025).
+    if 'title' in data:
+        title = data.get('title', '')
+        if isinstance(title, str) and len(title.strip()) > MAX_TITLE_LENGTH:
+            return f'title must not exceed {MAX_TITLE_LENGTH} characters'
+    if 'description' in data:
+        description = data.get('description', '')
+        if isinstance(description, str) and len(description.strip()) > MAX_DESCRIPTION_LENGTH:
+            return f'description must not exceed {MAX_DESCRIPTION_LENGTH} characters'
 
     # Validate field-specific rules
     validations = [

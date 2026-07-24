@@ -11,7 +11,7 @@ Similarly, call db.init_db() only if their factory does not already do so.
 """
 import os
 from datetime import timedelta
-from flask import Flask, session
+from flask import Flask, session, request as flask_request, jsonify
 
 from .db import get_db, init_db, init_app as db_init_app
 from .reviews import reviews_bp
@@ -66,6 +66,82 @@ def create_app(test_config=None):
         if user is None or user['account_status'] != 'active':
             session.clear()
         return None
+
+    # -----------------------------------------------------------------
+    # A08:2025 Software & Data Integrity — CSRF mitigation.
+    # State-changing API requests (POST/PUT/DELETE) on /api/ paths must
+    # carry either application/json or multipart/form-data Content-Type.
+    # Browsers cannot send cross-origin requests with these content types
+    # via simple forms/img tags, which blocks CSRF without tokens.
+    # Combined with SESSION_COOKIE_SAMESITE='Lax' this provides defence
+    # in depth against cross-site request forgery.
+    # -----------------------------------------------------------------
+    @app.before_request
+    def enforce_content_type():
+        """Block state-changing API requests without a proper Content-Type."""
+        if flask_request.method in ('POST', 'PUT', 'DELETE'):
+            # Only enforce on API endpoints — page routes use GET redirects.
+            if flask_request.path.startswith('/api/'):
+                content_type = flask_request.content_type or ''
+                allowed = (
+                    'application/json' in content_type
+                    or 'multipart/form-data' in content_type
+                )
+                if not allowed:
+                    return jsonify({
+                        'error': 'Content-Type must be application/json or multipart/form-data'
+                    }), 415
+        return None
+
+    # -----------------------------------------------------------------
+    # A02:2025 Security Misconfiguration — security response headers.
+    # These mitigate clickjacking, MIME-sniffing, and reflected XSS even
+    # if application code has a flaw.
+    # -----------------------------------------------------------------
+    @app.after_request
+    def set_security_headers(response):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['X-XSS-Protection'] = '1; mode=block'
+        response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        response.headers['Permissions-Policy'] = 'geolocation=(), camera=(), microphone=()'
+        # HSTS — only meaningful over HTTPS; harmless if served over HTTP in dev.
+        if os.environ.get('SESSION_COOKIE_SECURE', '').lower() == 'true':
+            response.headers['Strict-Transport-Security'] = (
+                'max-age=31536000; includeSubDomains'
+            )
+        return response
+
+    # -----------------------------------------------------------------
+    # A10:2025 Mishandling of Exceptional Conditions — generic error
+    # handlers prevent stack traces, system details, or session data from
+    # leaking to clients when an unhandled exception occurs.
+    # -----------------------------------------------------------------
+    @app.errorhandler(400)
+    def bad_request(e):
+        return jsonify({'error': 'Bad request'}), 400
+
+    @app.errorhandler(404)
+    def not_found(e):
+        return jsonify({'error': 'Resource not found'}), 404
+
+    @app.errorhandler(405)
+    def method_not_allowed(e):
+        return jsonify({'error': 'Method not allowed'}), 405
+
+    @app.errorhandler(413)
+    def payload_too_large(e):
+        return jsonify({'error': 'Request payload is too large'}), 413
+
+    @app.errorhandler(429)
+    def too_many_requests(e):
+        return jsonify({'error': 'Too many requests. Please try again later.'}), 429
+
+    @app.errorhandler(500)
+    def internal_server_error(e):
+        # Log the real error server-side; never expose it to the client.
+        app.logger.error('Unhandled exception: %s', e)
+        return jsonify({'error': 'An internal error occurred'}), 500
 
     app.register_blueprint(reviews_bp)
     app.register_blueprint(listings_bp)
