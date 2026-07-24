@@ -4,6 +4,7 @@ POST /api/offers              — Submit a price or swap offer
 GET  /api/offers/listing/<id> — View pending offers for a listing (seller only)
 PUT  /api/offers/<id>/accept  — Accept an offer (seller only)
 PUT  /api/offers/<id>/reject  — Reject an offer (seller only)
+GET  /api/offers/mine          — View own submitted offers (buyer only)
 GET  /api/transactions        — View transaction history
 """
 
@@ -14,7 +15,10 @@ from app.offers.validators import (
     validate_price_offer,
     validate_swap_listing_id,
     validate_offer_ownership,
-    validate_offer_type
+    validate_offer_type,
+    validate_offer_acceptance,
+    validate_offer_rejection,
+    derive_transaction_fields
 )
 
 offers_bp = Blueprint("offers", __name__, url_prefix="/api")
@@ -256,11 +260,12 @@ def get_listing_offers(listing_id):
 
 
 def _get_offer_with_listing(offer_id, conn):
-    """Fetch offer with listing details for acceptance validation."""
+    """Fetch offer with listing details for acceptance/rejection validation."""
     return conn.execute("""
         SELECT
             o.*,
-            l.seller_id, l.title as listing_title, l.status as listing_status
+            l.seller_id, l.title as listing_title, l.status as listing_status,
+            l.is_deleted as listing_is_deleted
         FROM offers o
         JOIN listings l ON o.listing_id = l.id
         WHERE o.id = ?
@@ -287,49 +292,27 @@ def _accept_and_reject_offers(offer_id, listing_id, conn):
 
 
 def _create_transaction(offer, conn):
-    """Create transaction record for accepted offer."""
-    transaction_type = "sale" if offer["offer_type"] == "price" else "swap"
-    amount = offer["price_offer"] if offer["offer_type"] == "price" else None
+    """Create transaction record for accepted offer (US-13, US-23)."""
+    transaction_type, amount, swap_listing_id = derive_transaction_fields(
+        offer["offer_type"], offer["price_offer"], offer["swap_listing_id"]
+    )
 
     cursor = conn.execute("""
         INSERT INTO transactions
         (offer_id, listing_id, seller_id, buyer_id,
-         transaction_type, amount, status)
-        VALUES (?, ?, ?, ?, ?, ?, 'completed')
+         transaction_type, amount, swap_listing_id, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'completed')
     """, (
         offer["id"],
         offer["listing_id"],
         offer["seller_id"],
         offer["buyer_id"],
         transaction_type,
-        amount
+        amount,
+        swap_listing_id
     ))
 
     return cursor.lastrowid, transaction_type
-
-
-def _validate_offer_acceptance(offer, current_user_id):
-    """Validate offer can be accepted (ownership, status, listing).
-
-    Returns: error_response or None
-    """
-    if not offer:
-        return jsonify({"error": "Offer not found"}), 404
-
-    if offer["seller_id"] != current_user_id:
-        return jsonify({"error": "Only listing owner can accept offers"}), 403
-
-    if offer["listing_status"] != 'active':
-        return jsonify({
-            "error": "Cannot accept offer on deleted or unavailable listing"
-        }), 400
-
-    if offer["status"] != "pending":
-        return jsonify({
-            "error": f"This offer has already been {offer['status']}"
-        }), 409
-
-    return None
 
 
 @offers_bp.route("/offers/<int:offer_id>/accept", methods=["PUT"])
@@ -344,9 +327,9 @@ def accept_offer(offer_id):
 
     # AC6, AC7, AC8: Validate offer can be accepted
     offer = _get_offer_with_listing(offer_id, conn)
-    error_response = _validate_offer_acceptance(offer, current_user_id)
-    if error_response:
-        return error_response
+    is_valid, error, status_code = validate_offer_acceptance(offer, current_user_id)
+    if not is_valid:
+        return jsonify({"error": error}), status_code
 
     # AC4: Atomic operation with rollback
     try:
@@ -373,6 +356,130 @@ def accept_offer(offer_id):
         return jsonify({
             "error": "Failed to accept offer. Please try again."
         }), 500
+
+
+@offers_bp.route("/offers/<int:offer_id>/reject", methods=["PUT"])
+@require_auth
+def reject_offer(offer_id):
+    """Reject a pending offer (US-22).
+
+    All 9 acceptance criteria covered. Unlike accept, rejection only
+    touches the single offer — other pending offers on the same listing
+    are left untouched (AC2), the listing itself stays active (AC3), and
+    no transaction record is created (AC5).
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    # AC6, AC7, AC8: Validate offer can be rejected
+    offer = _get_offer_with_listing(offer_id, conn)
+    is_valid, error, status_code = validate_offer_rejection(offer, current_user_id)
+    if not is_valid:
+        return jsonify({"error": error}), status_code
+
+    try:
+        # AC1, AC2: Reject only this offer, leave every other offer untouched
+        conn.execute(
+            """UPDATE offers
+               SET status = 'rejected', updated_at = datetime('now')
+               WHERE id = ?""",
+            (offer_id,)
+        )
+        conn.commit()
+
+        return jsonify({
+            "message": "Offer rejected successfully",
+            "offer_id": offer_id,
+            "status": "rejected"
+        }), 200
+
+    except (ValueError, TypeError, KeyError):
+        conn.rollback()
+        return jsonify({
+            "error": "Failed to reject offer. Please try again."
+        }), 500
+
+
+def _fetch_offers_for_buyer(buyer_id, conn):
+    """Fetch all offers submitted by a buyer, across listings, newest first."""
+    return conn.execute("""
+        SELECT
+            o.id, o.listing_id, o.offer_type, o.price_offer,
+            o.swap_listing_id, o.status, o.created_at, o.updated_at,
+            l.title as listing_title
+        FROM offers o
+        JOIN listings l ON o.listing_id = l.id
+        WHERE o.buyer_id = ?
+        ORDER BY o.created_at DESC
+    """, (buyer_id,)).fetchall()
+
+
+@offers_bp.route("/offers/mine", methods=["GET"])
+@require_auth
+def get_my_offers():
+    """View the current user's own submitted offers (US-22 AC4).
+
+    Lets a buyer see when their offer status has changed to REJECTED
+    (or ACCEPTED/PENDING) without needing listing-owner access.
+    """
+    buyer_id = get_current_user_id()
+    conn = get_db()
+
+    offers = _fetch_offers_for_buyer(buyer_id, conn)
+
+    return jsonify({
+        "total_offers": len(offers),
+        "offers": [dict(offer) for offer in offers]
+    }), 200
+
+
+def _fetch_transactions_for_user(user_id, conn):
+    """Fetch all transactions where the user is buyer or seller, newest first.
+
+    Only display_name is pulled for the counterparty (AC9: public details
+    only) — no email, contact number, or other account fields are exposed.
+    """
+    return conn.execute("""
+        SELECT
+            t.id, t.offer_id as accepted_offer_id, t.listing_id,
+            l.title as listing_title,
+            t.swap_listing_id, sl.title as swap_listing_title,
+            t.transaction_type, t.amount, t.status, t.transaction_date,
+            t.buyer_id, ub.display_name as buyer_name,
+            t.seller_id, us.display_name as seller_name
+        FROM transactions t
+        JOIN listings l ON t.listing_id = l.id
+        JOIN users ub ON t.buyer_id = ub.id
+        JOIN users us ON t.seller_id = us.id
+        LEFT JOIN listings sl ON t.swap_listing_id = sl.id
+        WHERE t.buyer_id = ? OR t.seller_id = ?
+        ORDER BY t.transaction_date DESC
+    """, (user_id, user_id)).fetchall()
+
+
+@offers_bp.route("/transactions", methods=["GET"])
+@require_auth
+def get_transaction_history():
+    """View the current user's completed transaction history (US-23).
+
+    A single shared endpoint covers both AC3 (buyer view) and AC4 (seller
+    view) — each transaction row is tagged with the caller's role in it.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    rows = _fetch_transactions_for_user(current_user_id, conn)
+
+    transactions = []
+    for row in rows:
+        txn = dict(row)
+        txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+        transactions.append(txn)
+
+    return jsonify({
+        "total_transactions": len(transactions),
+        "transactions": transactions
+    }), 200
 
 
 # Additional routes will be added in subsequent steps
