@@ -16,7 +16,8 @@ from app.offers.validators import (
     validate_swap_listing_id,
     validate_offer_ownership,
     validate_offer_type,
-    validate_offer_rejection
+    validate_offer_rejection,
+    derive_transaction_fields
 )
 
 offers_bp = Blueprint("offers", __name__, url_prefix="/api")
@@ -290,22 +291,24 @@ def _accept_and_reject_offers(offer_id, listing_id, conn):
 
 
 def _create_transaction(offer, conn):
-    """Create transaction record for accepted offer."""
-    transaction_type = "sale" if offer["offer_type"] == "price" else "swap"
-    amount = offer["price_offer"] if offer["offer_type"] == "price" else None
+    """Create transaction record for accepted offer (US-13, US-23)."""
+    transaction_type, amount, swap_listing_id = derive_transaction_fields(
+        offer["offer_type"], offer["price_offer"], offer["swap_listing_id"]
+    )
 
     cursor = conn.execute("""
         INSERT INTO transactions
         (offer_id, listing_id, seller_id, buyer_id,
-         transaction_type, amount, status)
-        VALUES (?, ?, ?, ?, ?, ?, 'completed')
+         transaction_type, amount, swap_listing_id, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'completed')
     """, (
         offer["id"],
         offer["listing_id"],
         offer["seller_id"],
         offer["buyer_id"],
         transaction_type,
-        amount
+        amount,
+        swap_listing_id
     ))
 
     return cursor.lastrowid, transaction_type
@@ -450,6 +453,55 @@ def get_my_offers():
     return jsonify({
         "total_offers": len(offers),
         "offers": [dict(offer) for offer in offers]
+    }), 200
+
+
+def _fetch_transactions_for_user(user_id, conn):
+    """Fetch all transactions where the user is buyer or seller, newest first.
+
+    Only display_name is pulled for the counterparty (AC9: public details
+    only) — no email, contact number, or other account fields are exposed.
+    """
+    return conn.execute("""
+        SELECT
+            t.id, t.offer_id as accepted_offer_id, t.listing_id,
+            l.title as listing_title,
+            t.swap_listing_id, sl.title as swap_listing_title,
+            t.transaction_type, t.amount, t.status, t.transaction_date,
+            t.buyer_id, ub.display_name as buyer_name,
+            t.seller_id, us.display_name as seller_name
+        FROM transactions t
+        JOIN listings l ON t.listing_id = l.id
+        JOIN users ub ON t.buyer_id = ub.id
+        JOIN users us ON t.seller_id = us.id
+        LEFT JOIN listings sl ON t.swap_listing_id = sl.id
+        WHERE t.buyer_id = ? OR t.seller_id = ?
+        ORDER BY t.transaction_date DESC
+    """, (user_id, user_id)).fetchall()
+
+
+@offers_bp.route("/transactions", methods=["GET"])
+@require_auth
+def get_transaction_history():
+    """View the current user's completed transaction history (US-23).
+
+    A single shared endpoint covers both AC3 (buyer view) and AC4 (seller
+    view) — each transaction row is tagged with the caller's role in it.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    rows = _fetch_transactions_for_user(current_user_id, conn)
+
+    transactions = []
+    for row in rows:
+        txn = dict(row)
+        txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+        transactions.append(txn)
+
+    return jsonify({
+        "total_transactions": len(transactions),
+        "transactions": transactions
     }), 200
 
 

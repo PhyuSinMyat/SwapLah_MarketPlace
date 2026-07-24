@@ -115,3 +115,24 @@ def validate_offer_type(offer_type):
         return False, "Offer type must be 'price' or 'swap'"
 
     return True, None
+
+
+def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
+    """Derive a transaction's type/amount/swap_listing_id from an offer (US-23 AC8).
+
+    A price offer becomes a 'sale' transaction carrying the agreed amount;
+    a swap offer becomes a 'swap' transaction carrying the swapped listing
+    instead, with no monetary amount.
+
+    Args:
+        offer_type: 'price' or 'swap'
+        price_offer: the offer's proposed price (used only for 'price')
+        swap_listing_id: the offer's swap listing id (used only for 'swap')
+
+    Returns:
+        tuple: (transaction_type: str, amount: float or None,
+                swap_listing_id: int or None)
+    """
+    if offer_type == "price":
+        return "sale", price_offer, None
+    return "swap", None, swap_listing_id

@@ -170,6 +170,20 @@ def _migrate_listings_columns(db):
         db.execute("ALTER TABLE listings ADD COLUMN price_type TEXT NOT NULL DEFAULT 'fixed'")
 
 
+def _migrate_transactions_columns(db):
+    """Add swap_listing_id to transactions (US-23 AC2).
+
+    A swap deal's counter-item lives on the originating offer
+    (offers.swap_listing_id), but the transaction record itself should carry
+    it directly so transaction history can be read without joining back to a
+    (possibly since-superseded) offer row. Nullable — price transactions
+    leave it NULL. Idempotent: only adds the column when it is missing.
+    """
+    existing = {row['name'] for row in db.execute('PRAGMA table_info(transactions)').fetchall()}
+    if 'swap_listing_id' not in existing:
+        db.execute('ALTER TABLE transactions ADD COLUMN swap_listing_id INTEGER')
+
+
 def _migrate_admin_columns(db):
     """Add the Admin epic's columns to the users table (US-08).
 
@@ -249,6 +263,7 @@ def init_db():
     _create_reviews_table(db)
     _create_listings_table(db)
     _migrate_listings_columns(db)
+    _migrate_transactions_columns(db)
     _migrate_admin_columns(db)
     _create_reports_table(db)
     _create_token_blacklist_table(db)
