@@ -1,12 +1,11 @@
 """Rating calculation and query-param validation utilities.
 
-Used by US-09, US-10, US-20, US-29, US-30, US-39, US-40.
+Used by US-09, US-10, US-20, US-29, US-30.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
 VALID_SORT_VALUES = frozenset({'newest', 'oldest'})
 VALID_RATING_VALUES = frozenset({1, 2, 3, 4, 5})
-MAX_RESPONSE_LENGTH = 500
 
 
 def calculate_average_rating(reviews):
@@ -97,22 +96,3 @@ def check_duplicate_review(db, transaction_id, reviewer_id):
         (transaction_id, reviewer_id),
     ).fetchone()
     return row is not None
-
-
-# ---------------------------------------------------------------------------
-# Seller response helpers (US-39)
-# ---------------------------------------------------------------------------
-
-def validate_response_text(text):
-    """Return an error string for an invalid response body, or None if valid.
-
-    US-39 AC4: whitespace-only or missing text is rejected.
-    US-39 AC5: more than MAX_RESPONSE_LENGTH characters (after trimming the
-    surrounding whitespace, which is never stored) is rejected. A non-string
-    (JSON number/bool/null) counts as missing rather than crashing on .strip().
-    """
-    if not isinstance(text, str) or not text.strip():
-        return 'Response text is required'
-    if len(text.strip()) > MAX_RESPONSE_LENGTH:
-        return f'Response must be at most {MAX_RESPONSE_LENGTH} characters'
-    return None

@@ -1,24 +1,19 @@
 """Route handlers for the Reviews & Trust epic.
 
-US-09  GET  /api/users/<seller_id>/reviews         — view ratings + reviews
-US-10  GET  /users/<seller_id>/profile             — seller profile page
-US-19/US-29  POST /api/reviews                     — submit a review
+US-09  GET  /api/users/<seller_id>/reviews      — view ratings + reviews
+US-10  GET  /users/<seller_id>/profile          — seller profile page
+US-19  POST /api/reviews                        — submit a review
 US-20  (extends US-09 via ?sort= and ?rating=)
-US-29  GET  /transactions/<transaction_id>/review  — leave-review form page
-US-30  (extends US-09/US-10 with per-star rating breakdown; suspended
-        sellers' profiles return 404)
-US-39  POST /api/reviews/<review_id>/response      — seller's one public
-        response per review (rendered beneath the review on the profile)
-US-40  GET  /reviews/pending                       — my transactions still
-        awaiting a review from me, linking to the US-29 form
 
-Auth pattern (matches Bhargavi's auth epic):
+Auth pattern (match Bhargavi's existing behavior exactly):
   API endpoints  → 401 empty body when unauthenticated
   Page routes    → redirect to /login when unauthenticated
-  Session key confirmed as session['user_id'] (app/auth/routes.py login()).
 
+TODO before integrating: read app/auth.py to get the real session key
+     and the login endpoint name.  Replace _current_user_id() and
+     _page_auth_required() accordingly.
 Integration: the offers epic records an accepted deal as
-     transactions.status='completed' (app/offers/routes.py); the reviews
+     transactions.status='completed' (app/offers/routes.py:298); the reviews
      test plan refers to it as 'ACCEPTED'. REVIEWABLE_STATUSES accepts both.
 """
 import sqlite3
@@ -34,7 +29,6 @@ from .utils import (
     validate_rating,
     enforce_review_authorisation,
     check_duplicate_review,
-    validate_response_text,
 )
 
 # A review is only allowed once a deal is finalised. The offers epic writes
@@ -50,7 +44,7 @@ REVIEWABLE_STATUSES = frozenset({'completed', 'accepted'})
 
 def _current_user_id():
     """Return the logged-in user's id, or None."""
-    return session.get('user_id')
+    return session.get('user_id')  # TODO: confirm key name with Bhargavi
 
 
 def _api_auth_required():
@@ -81,18 +75,11 @@ def _user_exists(db, user_id):
 
 
 def _fetch_reviews(db, seller_id, sort, rating):
-    """Query reviews for *seller_id* with optional sort + rating filter.
-
-    LEFT JOINs the seller's response (US-39) so each row carries
-    response_text/response_date (NULL when the review has no response yet).
-    """
+    """Query reviews for *seller_id* with optional sort + rating filter."""
     base = (
-        'SELECT r.id, r.rating, r.comment, r.created_at, '
-        '       u.display_name AS reviewer_name, '
-        '       rr.response_text, rr.created_at AS response_date '
+        'SELECT r.rating, r.comment, r.created_at, u.display_name AS reviewer_name '
         'FROM reviews r '
         'JOIN users u ON u.id = r.reviewer_id '
-        'LEFT JOIN review_responses rr ON rr.review_id = r.id '
         'WHERE r.reviewee_id = ?'
     )
     params = [seller_id]
@@ -129,18 +116,12 @@ def _rating_summary(db, seller_id):
 # ---------------------------------------------------------------------------
 
 def _build_review_list(rows):
-    # 'response' (US-39) is additive: None until the seller responds, then
-    # {'text', 'date'} — existing consumers of the US-09 JSON are unaffected.
     return [
         {
             'reviewer_name': row['reviewer_name'],
             'rating': row['rating'],
             'date': row['created_at'],
             'comment': row['comment'] if row['comment'] else 'No comment.',
-            'response': (
-                {'text': row['response_text'], 'date': row['response_date']}
-                if row['response_text'] is not None else None
-            ),
         }
         for row in rows
     ]
@@ -180,8 +161,7 @@ def get_seller_reviews(seller_id):
 
 @reviews_bp.route('/users/<int:seller_id>/profile', methods=['GET'])
 def seller_profile(seller_id):
-    """US-10/AC5 + US-30: page route — unauthenticated users are redirected
-    to /login; a suspended seller's profile is not viewable (US-30 AC5)."""
+    """US-10/AC5: page route — unauthenticated users are redirected to /login."""
     guard = _page_auth_required()
     if guard:
         return guard
@@ -331,94 +311,4 @@ def leave_review_page(transaction_id):
         transaction_id=transaction_id,
         reviewee=dict(reviewee) if reviewee else
         {'id': reviewee_id, 'display_name': 'this user'},
-    )
-
-
-# ---------------------------------------------------------------------------
-# US-39  POST /api/reviews/<review_id>/response — seller responds to a review
-# ---------------------------------------------------------------------------
-
-@reviews_bp.route('/api/reviews/<int:review_id>/response', methods=['POST'])
-def submit_review_response(review_id):
-    """US-39: the reviewed seller posts their single public response.
-
-    AC1 201 saved · AC2 403 not the reviewee · AC3 409 already responded ·
-    AC4/AC5 400 empty/too long · AC6 401 anon. AC3 is enforced purely by the
-    UNIQUE(review_id) constraint — no read-then-write window to race.
-    """
-    guard = _api_auth_required()
-    if guard:
-        return guard
-
-    db = get_db()
-    review = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
-        'SELECT id, reviewee_id FROM reviews WHERE id = ?', (review_id,)
-    ).fetchone()
-    if not review:
-        return jsonify({'error': 'Review not found'}), 404
-    if review['reviewee_id'] != _current_user_id():
-        return jsonify({'error': 'Only the reviewed seller may respond'}), 403
-
-    data = request.get_json(silent=True) or {}
-    err = validate_response_text(data.get('response_text'))
-    if err:
-        return jsonify({'error': err}), 400
-
-    try:
-        db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
-            'INSERT INTO review_responses (review_id, responder_id, response_text) '
-            'VALUES (?, ?, ?)',
-            (review_id, _current_user_id(), data['response_text'].strip()),
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
-        # UNIQUE(review_id) — the database-level one-response-per-review
-        # rule (US-39 AC3 / DoD) — rejected a duplicate response.
-        return jsonify({'error': 'Only one response is permitted per review'}), 409
-    return jsonify({'message': 'Response posted successfully'}), 201
-
-
-# ---------------------------------------------------------------------------
-# US-40  GET /reviews/pending — my transactions still awaiting my review
-# ---------------------------------------------------------------------------
-
-def _fetch_pending_reviews(db, user_id):
-    """Completed transactions *user_id* participates in but has not reviewed.
-
-    Participant + NOT EXISTS(my review) filtering happens server-side in this
-    query (US-40 AC1/AC2/AC5). Statuses mirror REVIEWABLE_STATUSES — a deal
-    the offers epic finalised as 'completed' (wiki: 'ACCEPTED').
-    """
-    return db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
-        'SELECT t.id, t.transaction_date, l.title AS listing_title, '
-        '       u.display_name AS other_party_name '
-        'FROM transactions t '
-        'JOIN listings l ON l.id = t.listing_id '
-        'JOIN users u ON u.id = '
-        '     CASE WHEN t.buyer_id = ? THEN t.seller_id ELSE t.buyer_id END '
-        "WHERE (t.buyer_id = ? OR t.seller_id = ?) "
-        "  AND lower(t.status) IN ('completed', 'accepted') "
-        '  AND NOT EXISTS (SELECT 1 FROM reviews r '
-        '                  WHERE r.transaction_id = t.id AND r.reviewer_id = ?) '
-        'ORDER BY t.transaction_date DESC, t.id DESC',
-        (user_id, user_id, user_id, user_id),
-    ).fetchall()
-
-
-@reviews_bp.route('/reviews/pending', methods=['GET'])
-def pending_reviews_page():
-    """US-40: page listing my not-yet-reviewed completed transactions.
-
-    Each entry links to the US-29 form for that exact transaction (AC4);
-    unauthenticated visitors are redirected to /login (AC6).
-    """
-    guard = _page_auth_required()
-    if guard:
-        return guard
-
-    db = get_db()
-    pending = _fetch_pending_reviews(db, _current_user_id())
-    return render_template(
-        'reviews/pending_reviews.html',
-        pending=[dict(row) for row in pending],
     )
