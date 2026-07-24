@@ -68,7 +68,7 @@ pip install -r requirements.txt
 copy .env.example .env        # Windows  (cp on macOS/Linux)
 #    then set a real SECRET_KEY inside .env
 
-# 4. (Optional) seed local dev data
+# 4. Seed shared demo data (recommended — gives everyone the same accounts)
 python seed_dev.py
 
 # 5. Run the dev server
@@ -76,6 +76,33 @@ python run.py                 # http://localhost:5000
 ```
 
 Quick check the server is up: `GET http://localhost:5000/api/health` → `{"status": "ok"}`.
+
+### How the team shares data
+
+The database (`swaplah.db`) is a local SQLite file and is **deliberately not
+committed to git** (see `.gitignore`) — a binary DB causes merge conflicts and
+would leak password hashes into the repo. This is why an account you register
+on one machine does not exist on another: each machine has its own file.
+
+To get a consistent dataset on every machine, run `python seed_dev.py` after
+cloning. It is idempotent (safe to re-run) and creates these loginable accounts:
+
+| Email | Password | Role |
+|-------|----------|------|
+| `admin@mymail.nyp.edu.sg` | `Password123` | Admin |
+| `241369c@mymail.nyp.edu.sg` | `Password123` | Student (Shafiya) |
+| `267367c@mymail.nyp.edu.sg` | `Password123` | Student (henry) |
+| `250001a@mymail.nyp.edu.sg` | `Password123` | Student (Alice) |
+| `250002b@mymail.nyp.edu.sg` | `Password123` | Student (Bob) |
+| `250003c@mymail.nyp.edu.sg` | `Password123` | Student (Charlie) |
+
+Admin actions live under a single dedicated `admin@` account, kept separate
+from the personal student accounts. On a machine where an account already
+exists, the seeder leaves its original password untouched; the `Password123`
+above applies only to accounts created fresh by the seed.
+
+If you need to share a *specific* real dataset instead of seeded demo data,
+add new rows to `seed_dev.py` and commit that — never commit the `.db` file.
 
 ---
 

@@ -238,6 +238,19 @@ def test_tc_rev_009_unauthenticated_returns_401(client):
 # TC-REV-010 (AC10): non-existent transaction -> 404
 # ---------------------------------------------------------------------------
 
+def test_comment_over_500_chars_rejected(auth_client, app):
+    """Max-length hardening (OWASP sweep): a >500-char comment → 400.
+
+    The length cap itself was added by the security epic; this test pins it
+    so the validator line stays covered and the limit stays enforced.
+    """
+    _seed_pair(app)
+    resp = _post(auth_client, {'transaction_id': 1, 'rating': 4,
+                               'comment': 'x' * 501})
+    assert resp.status_code == 400
+    assert '500' in resp.get_json()['error']
+
+
 def test_tc_rev_010_nonexistent_transaction(auth_client, app):
     with app.app_context():
         from app.db import get_db
