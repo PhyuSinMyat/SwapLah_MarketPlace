@@ -24,8 +24,8 @@ from app.db import get_db
 # Password shared by every demo account (meets the 8-char minimum in US-01).
 DEMO_PASSWORD = 'Password123'
 
-# An image that already exists in uploads/ so listing cards render.
-DEMO_IMAGE = 'Screenshot_2026-07-16_232807.png'
+# Per-product images live in uploads/ (committed to git) so every teammate
+# sees the same, name-matching pictures — set on each DEMO_LISTINGS row below.
 
 # (student_id, first, last, display, email, contact_number, is_admin)
 # The dedicated admin is a separate account; the two real team accounts
@@ -42,18 +42,24 @@ DEMO_USERS = [
     ('250003C',  'Charlie',          'Ng',          'Charlie', '250003c@mymail.nyp.edu.sg', '90000004', 0),
 ]
 
-# (owner_email, title, description, price, price_type, category, condition)
+# (owner_email, title, description, price, price_type, category, condition, image)
+# Each image is a name-matching picture committed under uploads/.
 DEMO_LISTINGS = [
     ('250001a@mymail.nyp.edu.sg', 'Engineering Maths Textbook',
-     'Barely used, no markings inside.', 25.0, 'fixed', 'Textbooks', 'Like New'),
+     'Barely used, no markings inside.', 25.0, 'fixed', 'Textbooks', 'Like New',
+     'seed_textbook.svg'),
     ('250001a@mymail.nyp.edu.sg', 'Casio FX-991EX Calculator',
-     'Scientific calculator, works perfectly.', 15.0, 'fixed', 'Electronics', 'Good'),
+     'Scientific calculator, works perfectly.', 15.0, 'fixed', 'Electronics', 'Good',
+     'seed_calculator.svg'),
     ('250002b@mymail.nyp.edu.sg', 'Study Desk Lamp',
-     'Adjustable LED lamp, giving away for free.', 0.0, 'free', 'Furniture', 'Good'),
+     'Adjustable LED lamp, giving away for free.', 0.0, 'free', 'Furniture', 'Good',
+     'seed_lamp.svg'),
     ('250002b@mymail.nyp.edu.sg', 'Lab Coat (Size M)',
-     'Clean lab coat, happy to swap for size L.', 0.0, 'swap', 'Lab Equipment', 'Good'),
+     'Clean lab coat, happy to swap for size L.', 0.0, 'swap', 'Lab Equipment', 'Good',
+     'seed_labcoat.svg'),
     ('250003c@mymail.nyp.edu.sg', 'A4 Notebook Bundle',
-     'Five unused A4 notebooks.', 5.0, 'fixed', 'Stationery', 'New'),
+     'Five unused A4 notebooks.', 5.0, 'fixed', 'Stationery', 'New',
+     'seed_notebook.svg'),
 ]
 
 
@@ -82,20 +88,25 @@ def _user_id(db, email):
 
 def seed_listings(db):
     """Insert demo listings, skipping any this owner already has by title."""
-    for owner_email, title, desc, price, price_type, category, condition in DEMO_LISTINGS:
+    for owner_email, title, desc, price, price_type, category, condition, image in DEMO_LISTINGS:
         seller_id = _user_id(db, owner_email)
         if seller_id is None:
             continue
-        exists = db.execute(
-            'SELECT 1 FROM listings WHERE seller_id = ? AND title = ?',
+        existing = db.execute(
+            'SELECT id FROM listings WHERE seller_id = ? AND title = ?',
             (seller_id, title),
         ).fetchone()
-        if exists:
+        if existing:
+            # Keep the demo listing's picture in sync if it was seeded earlier
+            # with a different (e.g. placeholder) image.
+            db.execute(
+                'UPDATE listings SET image = ? WHERE id = ?', (image, existing['id'])
+            )
             continue
         db.execute(
             'INSERT INTO listings (seller_id, title, description, price, price_type, '
             'category, condition, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            (seller_id, title, desc, price, price_type, category, condition, DEMO_IMAGE),
+            (seller_id, title, desc, price, price_type, category, condition, image),
         )
 
 
