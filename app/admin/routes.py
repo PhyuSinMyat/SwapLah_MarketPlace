@@ -17,19 +17,30 @@ All SQL is parameterized (DoD: no string-built queries).
 """
 from functools import wraps
 
-from flask import jsonify, session
+from flask import jsonify, request, session
 
 from app.db import get_db
 from . import admin_bp
 from .utils import (
     serialize_report,
     serialize_user,
+    record_admin_action,
     REPORT_STATUS_PENDING,
     REPORT_STATUS_RESOLVED,
     LISTING_STATUS_REMOVED,
     ACCOUNT_STATUS_ACTIVE,
     ACCOUNT_STATUS_SUSPENDED,
     ADMIN_PROTECTED_MESSAGE,
+    ACTION_REMOVE_LISTING,
+    ACTION_DISMISS_REPORT,
+    ACTION_SUSPEND_USER,
+    ACTION_REINSTATE_USER,
+    TARGET_TYPE_LISTING,
+    TARGET_TYPE_USER,
+    TARGET_TYPE_REPORT,
+    build_user_query,
+    any_filter_applied,
+    NO_USERS_MATCH,
 )
 
 REPORT_ALREADY_RESOLVED = 'Report has already been resolved.'
@@ -54,6 +65,28 @@ def _load_active_user(db):
     if user is None or user['account_status'] != ACCOUNT_STATUS_ACTIVE:
         return None
     return user
+
+
+def _acting_admin_id():
+    """Return the id of the admin performing the current request (US-35 AC2).
+
+    Read from the server-side session only — the same source @admin_required
+    authenticates against. Never from a request body, query string or header,
+    so audit attribution cannot be spoofed by the caller.
+    """
+    return session.get('user_id')
+
+
+def _display_name_of(db, user_id):
+    """Return a user's display name for the audit trail's target_label.
+
+    Falls back to 'User #<id>' so target_label (NOT NULL) always has a value
+    even if the row disappears between the action and the log write.
+    """
+    row = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT display_name FROM users WHERE id = ?', (user_id,)
+    ).fetchone()
+    return row['display_name'] if row else f'User #{user_id}'
 
 
 def admin_required(view_func):
@@ -124,6 +157,16 @@ def remove_reported_listing(report_id):
         (REPORT_STATUS_RESOLVED, report_id),
     )
     db.commit()
+
+    # US-35 AC4: success path only — below the 404 and 409 rejections above.
+    listing = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT title FROM listings WHERE id = ?', (report['listing_id'],)
+    ).fetchone()
+    record_admin_action(
+        db, _acting_admin_id(), ACTION_REMOVE_LISTING, TARGET_TYPE_LISTING,
+        report['listing_id'],
+        listing['title'] if listing else f"Listing #{report['listing_id']}",
+    )
     return jsonify({'message': 'Listing removed and report resolved'}), 200
 
 
@@ -146,6 +189,12 @@ def dismiss_report(report_id):
         (REPORT_STATUS_RESOLVED, report_id),
     )
     db.commit()
+
+    # US-35 AC4: success path only — below the 404 and 409 rejections above.
+    record_admin_action(
+        db, _acting_admin_id(), ACTION_DISMISS_REPORT, TARGET_TYPE_REPORT,
+        report_id, f'Report #{report_id}',
+    )
     return jsonify({'message': 'Report dismissed'}), 200
 
 
@@ -196,10 +245,20 @@ def list_all_listings():
 # US-08 — Admin Suspend User
 # ---------------------------------------------------------------------------
 
-def _fetch_users(db):
-    rows = db.execute(
-        'SELECT id, student_id, display_name, email, is_admin, account_status '
-        'FROM users ORDER BY id'
+def _fetch_users(db, search_term='', status_filter='', role_filter=''):
+    """List users, optionally narrowed by the US-38 search and filters.
+
+    Called with no filters this runs the original US-08 listing query
+    unchanged (build_user_query omits the WHERE clause entirely), so the
+    unfiltered response is identical to its pre-US-38 shape and ordering.
+    """
+    sql, params = build_user_query(search_term, status_filter, role_filter)
+    # SAST rule flags Flask-request values reaching db.execute(). The filter
+    # values are only ever bound as `?` parameters — build_user_query selects
+    # fixed SQL fragments and never interpolates caller input into the SQL
+    # text. See SECURITY_FINDINGS_LOG.md.
+    rows = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        sql, params
     ).fetchall()
     return [serialize_user(r) for r in rows]
 
@@ -207,8 +266,27 @@ def _fetch_users(db):
 @admin_bp.route('/api/admin/users', methods=['GET'])
 @admin_required
 def list_users():
-    """US-08 AC1: list all users with id, student_id, name, email, status."""
-    return jsonify({'users': _fetch_users(get_db())}), 200
+    """US-08 AC1: list all users with id, student_id, name, email, status.
+
+    US-38 AC1-AC5: optional ?q= (substring, case-insensitive, over display
+    name / email / student id), ?status= (active|suspended) and ?role=
+    (admin|student). Supplied filters compose with AND. Unrecognised filter
+    values are ignored rather than applied.
+
+    US-38 AC6: the no-match message is attached only when a recognised filter
+    was supplied — never on the plain unfiltered listing.
+    US-38 AC7: access control is supplied by @admin_required and applies with
+    or without query parameters.
+    """
+    search_term = request.args.get('q', '')
+    status_filter = request.args.get('status', '')
+    role_filter = request.args.get('role', '')
+
+    users = _fetch_users(get_db(), search_term, status_filter, role_filter)
+    payload = {'users': users}
+    if not users and any_filter_applied(search_term, status_filter, role_filter):
+        payload['message'] = NO_USERS_MATCH
+    return jsonify(payload), 200
 
 
 @admin_bp.route('/api/admin/users/<int:user_id>/suspend', methods=['POST'])
@@ -229,6 +307,13 @@ def suspend_user(user_id):
         (ACCOUNT_STATUS_SUSPENDED, user_id),
     )
     db.commit()
+
+    # US-35 AC4: success path only — below the 404 (missing user) and the 403
+    # (admin target) rejections above, so a refused suspend is never logged.
+    record_admin_action(
+        db, _acting_admin_id(), ACTION_SUSPEND_USER, TARGET_TYPE_USER,
+        user_id, _display_name_of(db, user_id),
+    )
     return jsonify({'message': 'User suspended'}), 200
 
 
@@ -248,4 +333,10 @@ def reinstate_user(user_id):
         (ACCOUNT_STATUS_ACTIVE, user_id),
     )
     db.commit()
+
+    # US-35 AC4: success path only — below the 404 rejection above.
+    record_admin_action(
+        db, _acting_admin_id(), ACTION_REINSTATE_USER, TARGET_TYPE_USER,
+        user_id, _display_name_of(db, user_id),
+    )
     return jsonify({'message': 'User reinstated'}), 200

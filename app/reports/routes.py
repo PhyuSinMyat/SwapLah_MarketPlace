@@ -30,6 +30,9 @@ APPROVED_REPORT_REASONS = (
 REPORT_STATUS_PENDING = 'PENDING'
 LISTING_STATUS_REMOVED = 'removed'
 
+# Maximum lengths for report text fields (A05:2025).
+MAX_REPORT_DESCRIPTION_LENGTH = 1000
+
 
 # ---------------------------------------------------------------------------
 # Auth + serialization helpers
@@ -109,6 +112,12 @@ def _validate_listing(db, data):
 
     if data['reason'] not in APPROVED_REPORT_REASONS:
         return None, (jsonify({'error': INVALID_REASON}), 400)
+
+    # Length limit on description (A05:2025 — bounds input).
+    if len(str(data['description'])) > MAX_REPORT_DESCRIPTION_LENGTH:
+        return None, (jsonify({
+            'error': f'Description must not exceed {MAX_REPORT_DESCRIPTION_LENGTH} characters'
+        }), 400)
 
     return listing, None
 

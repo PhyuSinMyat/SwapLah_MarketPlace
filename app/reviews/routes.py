@@ -235,6 +235,8 @@ def _validate_submit_body(data):
     comment = data.get('comment')
     if comment is not None and not isinstance(comment, str):
         return 'comment must be a string'
+    if isinstance(comment, str) and len(comment) > 500:
+        return 'comment must not exceed 500 characters'
     return None
 
 

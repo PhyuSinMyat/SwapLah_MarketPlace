@@ -16,6 +16,7 @@ import bcrypt
 from flask import request, jsonify, session, g, render_template, redirect, current_app
 
 from app.db import get_db
+from app.rate_limit import rate_limit
 from . import auth_bp
 from .jwt_utils import (
     generate_access_token, blacklist_token, require_jwt, start_session, end_session,
@@ -116,6 +117,7 @@ def register():
 # ---------------------------------------------------------------------------
 
 @auth_bp.route('/api/login', methods=['POST'])
+@rate_limit(max_requests=5, window_seconds=60)
 def login():
     """US-01: Authenticate and start a session."""
     data = request.get_json(silent=True) or {}
@@ -180,6 +182,7 @@ def logout():
 # ---------------------------------------------------------------------------
 
 @auth_bp.route('/api/auth/login', methods=['POST'])
+@rate_limit(max_requests=5, window_seconds=60)
 def jwt_login():
     """US-31: Authenticate with NYP credentials and issue a JWT."""
     data = request.get_json(silent=True) or {}

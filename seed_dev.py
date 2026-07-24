@@ -1,111 +1,164 @@
-"""Dev/test data seeder — python seed_dev.py
+"""Dev/test data seeder — `python seed_dev.py`
 
-Seeds the SQLite DB with users, ACCEPTED transactions, and reviews so you can
-run the app locally and see real data without waiting for MR !9 to merge.
+Populates the local SQLite database with demo accounts, listings, a completed
+transaction and a review so a freshly-cloned repo shows real, **loginable**
+data immediately. This is how the team shares a consistent dataset: the .db
+file itself is NOT committed to git (see .gitignore) because it is a binary
+that causes merge conflicts and would ship hashed passwords into the repo.
+Instead, everyone runs this script once after cloning.
 
-Safe to run multiple times — uses INSERT OR IGNORE.
-DO NOT call this in CI or production.
+Key properties:
+  * Schema comes from the app itself (create_app -> init_db), so this seeder
+    can never drift out of sync with app/db.py.
+  * Idempotent — re-running never creates duplicates (keyed on the unique
+    email / student_id, and on (seller_id, title) for listings).
+  * Every demo account shares DEMO_PASSWORD below, so teammates log straight in.
+
+DO NOT run this against real/production data.
 """
-import sqlite3
-import os
-from dotenv import load_dotenv
+import bcrypt
 
-load_dotenv()
-DB_PATH = os.environ.get('DATABASE', 'swaplah.db')
+from app import create_app
+from app.db import get_db
 
+# Password shared by every demo account (meets the 8-char minimum in US-01).
+DEMO_PASSWORD = 'Password123'
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+# An image that already exists in uploads/ so listing cards render.
+DEMO_IMAGE = 'Screenshot_2026-07-16_232807.png'
 
+# (student_id, first, last, display, email, contact_number, is_admin)
+# The dedicated admin is a separate account; the two real team accounts
+# (Shafiya, henry) are seeded as regular users. On a machine where these
+# emails already exist, the seeder leaves those rows (and their real
+# passwords) untouched; only on a fresh clone are they created with
+# DEMO_PASSWORD.
+DEMO_USERS = [
+    ('ADMIN001', 'Admin',            'User',        'Admin',   'admin@mymail.nyp.edu.sg',   '90000000', 1),
+    ('241369C',  'Shafiya Sulthana', 'Abdul Malik', 'Shafiya', '241369c@mymail.nyp.edu.sg', '91234567', 0),
+    ('267367C',  'Henry',            'miles',       'henry',   '267367c@mymail.nyp.edu.sg', '91234567', 0),
+    ('250001A',  'Alice',            'Tan',         'Alice',   '250001a@mymail.nyp.edu.sg', '90000002', 0),
+    ('250002B',  'Bob',              'Lim',         'Bob',     '250002b@mymail.nyp.edu.sg', '90000003', 0),
+    ('250003C',  'Charlie',          'Ng',          'Charlie', '250003c@mymail.nyp.edu.sg', '90000004', 0),
+]
 
-def seed_users(conn):
-    users = [
-        (1, 'alice@nyp.edu.sg',   'Alice Tan',     'hashed_pw_placeholder'),
-        (2, 'bob@nyp.edu.sg',     'Bob Lim',       'hashed_pw_placeholder'),
-        (3, 'charlie@nyp.edu.sg', 'Charlie Ng',    'hashed_pw_placeholder'),
-        (4, 'diana@nyp.edu.sg',   'Diana Koh',     'hashed_pw_placeholder'),
-    ]
-    conn.executemany(
-        'INSERT OR IGNORE INTO users (id, email, display_name, password_hash) '
-        'VALUES (?, ?, ?, ?)',
-        users,
-    )
-
-
-def seed_transactions(conn):
-    # All ACCEPTED — simulates MR !9 merged state
-    transactions = [
-        (1, 101, 1, 2, 'ACCEPTED'),  # Alice bought from Bob
-        (2, 102, 3, 2, 'ACCEPTED'),  # Charlie bought from Bob
-        (3, 103, 1, 4, 'ACCEPTED'),  # Alice bought from Diana
-        (4, 104, 2, 3, 'ACCEPTED'),  # Bob bought from Charlie (for US-19 seller-reviews-buyer test)
-    ]
-    conn.executemany(
-        'INSERT OR IGNORE INTO transactions '
-        '(id, listing_id, buyer_id, seller_id, status) VALUES (?, ?, ?, ?, ?)',
-        transactions,
-    )
+# (owner_email, title, description, price, price_type, category, condition)
+DEMO_LISTINGS = [
+    ('250001a@mymail.nyp.edu.sg', 'Engineering Maths Textbook',
+     'Barely used, no markings inside.', 25.0, 'fixed', 'Textbooks', 'Like New'),
+    ('250001a@mymail.nyp.edu.sg', 'Casio FX-991EX Calculator',
+     'Scientific calculator, works perfectly.', 15.0, 'fixed', 'Electronics', 'Good'),
+    ('250002b@mymail.nyp.edu.sg', 'Study Desk Lamp',
+     'Adjustable LED lamp, giving away for free.', 0.0, 'free', 'Furniture', 'Good'),
+    ('250002b@mymail.nyp.edu.sg', 'Lab Coat (Size M)',
+     'Clean lab coat, happy to swap for size L.', 0.0, 'swap', 'Lab Equipment', 'Good'),
+    ('250003c@mymail.nyp.edu.sg', 'A4 Notebook Bundle',
+     'Five unused A4 notebooks.', 5.0, 'fixed', 'Stationery', 'New'),
+]
 
 
-def seed_reviews(conn):
-    # Seed reviews so US-09/US-10 show real data
-    reviews = [
-        (1, 1, 1, 2, 4, 'Fast shipping, great condition!'),
-        (2, 2, 3, 2, 5, None),                            # no comment → 'No comment.'
-        (3, 3, 1, 4, 3, 'Item was OK, slight wear.'),
-        (4, 4, 2, 3, 5, 'Very honest seller.'),
-    ]
-    conn.executemany(
-        'INSERT OR IGNORE INTO reviews '
-        '(id, transaction_id, reviewer_id, reviewee_id, rating, comment) '
-        'VALUES (?, ?, ?, ?, ?, ?)',
-        reviews,
-    )
+def _hash(password):
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 
-def _ensure_tables(conn):
-    """Create tables if they don't exist (mirrors app/db.py)."""
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id            INTEGER PRIMARY KEY,
-            email         TEXT UNIQUE NOT NULL,
-            display_name  TEXT NOT NULL,
-            password_hash TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS transactions (
-            id         INTEGER PRIMARY KEY,
-            listing_id INTEGER NOT NULL,
-            buyer_id   INTEGER NOT NULL,
-            seller_id  INTEGER NOT NULL,
-            status     TEXT NOT NULL DEFAULT 'PENDING'
-        );
-        CREATE TABLE IF NOT EXISTS reviews (
-            id             INTEGER PRIMARY KEY AUTOINCREMENT,
-            transaction_id INTEGER NOT NULL,
-            reviewer_id    INTEGER NOT NULL,
-            reviewee_id    INTEGER NOT NULL,
-            rating         INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
-            comment        TEXT,
-            created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(transaction_id, reviewer_id)
-        );
-    """)
+def seed_users(db):
+    """Insert demo users if their email is not already taken."""
+    for student_id, first, last, display, email, contact, is_admin in DEMO_USERS:
+        exists = db.execute('SELECT 1 FROM users WHERE email = ?', (email,)).fetchone()
+        if exists:
+            continue
+        db.execute(
+            'INSERT INTO users (student_id, first_name, last_name, display_name, '
+            'email, contact_number, password_hash, is_admin) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (student_id, first, last, display, email, contact, _hash(DEMO_PASSWORD), is_admin),
+        )
+
+
+def _user_id(db, email):
+    row = db.execute('SELECT id FROM users WHERE email = ?', (email,)).fetchone()
+    return row['id'] if row else None
+
+
+def seed_listings(db):
+    """Insert demo listings, skipping any this owner already has by title."""
+    for owner_email, title, desc, price, price_type, category, condition in DEMO_LISTINGS:
+        seller_id = _user_id(db, owner_email)
+        if seller_id is None:
+            continue
+        exists = db.execute(
+            'SELECT 1 FROM listings WHERE seller_id = ? AND title = ?',
+            (seller_id, title),
+        ).fetchone()
+        if exists:
+            continue
+        db.execute(
+            'INSERT INTO listings (seller_id, title, description, price, price_type, '
+            'category, condition, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (seller_id, title, desc, price, price_type, category, condition, DEMO_IMAGE),
+        )
+
+
+def seed_transaction_and_review(db):
+    """One completed sale + review so ratings pages show real data."""
+    alice, bob = _user_id(db, '250001a@mymail.nyp.edu.sg'), _user_id(db, '250002b@mymail.nyp.edu.sg')
+    if alice is None or bob is None:
+        return
+    listing = db.execute(
+        "SELECT id FROM listings WHERE seller_id = ? AND title = 'Study Desk Lamp'", (bob,)
+    ).fetchone()
+    if listing is None:
+        return
+    listing_id = listing['id']
+
+    txn = db.execute(
+        'SELECT id FROM transactions WHERE listing_id = ? AND buyer_id = ? AND seller_id = ?',
+        (listing_id, alice, bob),
+    ).fetchone()
+    if txn is None:
+        cur = db.execute(
+            "INSERT INTO transactions (listing_id, buyer_id, seller_id, status) "
+            "VALUES (?, ?, ?, 'ACCEPTED')",
+            (listing_id, alice, bob),
+        )
+        txn_id = cur.lastrowid
+    else:
+        txn_id = txn['id']
+
+    already = db.execute(
+        'SELECT 1 FROM reviews WHERE transaction_id = ? AND reviewer_id = ?', (txn_id, alice)
+    ).fetchone()
+    if not already:
+        db.execute(
+            'INSERT INTO reviews (transaction_id, reviewer_id, reviewee_id, rating, comment) '
+            'VALUES (?, ?, ?, ?, ?)',
+            (txn_id, alice, bob, 5, 'Great seller, item exactly as described!'),
+        )
 
 
 def main():
-    conn = get_conn()
-    _ensure_tables(conn)
-    seed_users(conn)
-    seed_transactions(conn)
-    seed_reviews(conn)
-    conn.commit()
-    conn.close()
-    print(f'Seeded {DB_PATH} with dev data.')
-    print('Users:        Alice(1), Bob(2), Charlie(3), Diana(4)')
-    print('Transactions: 1–4 all ACCEPTED')
-    print('Reviews:      Bob has avg 4.5 (2 reviews); Diana has 3.0 (1 review)')
+    app = create_app()  # create_app() runs init_db(), guaranteeing the schema exists.
+    with app.app_context():
+        db = get_db()
+        seed_users(db)
+        seed_listings(db)
+        seed_transaction_and_review(db)
+        db.commit()
+
+        users = db.execute('SELECT COUNT(*) c FROM users').fetchone()['c']
+        listings = db.execute('SELECT COUNT(*) c FROM listings').fetchone()['c']
+
+    print('Seeded the database with demo data.')
+    print(f'  Users total:    {users}')
+    print(f'  Listings total: {listings}')
+    print()
+    print('Accounts:')
+    print('  admin@mymail.nyp.edu.sg     (ADMIN)')
+    print('  241369c@mymail.nyp.edu.sg   Shafiya')
+    print('  267367c@mymail.nyp.edu.sg   henry')
+    print('  250001a@ (Alice) / 250002b@ (Bob) / 250003c@ (Charlie) mymail.nyp.edu.sg')
+    print(f'  Password (for freshly-seeded accounts): {DEMO_PASSWORD}')
+    print('  (accounts that already existed keep their original password)')
 
 
 if __name__ == '__main__':

@@ -32,7 +32,7 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── db.py                 DB connection helpers + schema init
 │   ├── auth/                 Auth & Profile epic (US-01/04)
 │   ├── listings/             Listings epic (US-06/07)
-│   ├── offers/               Offers & Transactions epic (US-02/03/12/13)
+│   ├── offers/               Offers & Transactions epic (US-02/03/12/13/22/23)
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20/29/30/39/40)
 │   ├── admin/                Admin Management epic (US-08)
 │   ├── reports/              Reports epic (US-05/15/18)
@@ -68,7 +68,7 @@ pip install -r requirements.txt
 copy .env.example .env        # Windows  (cp on macOS/Linux)
 #    then set a real SECRET_KEY inside .env
 
-# 4. (Optional) seed local dev data
+# 4. Seed shared demo data (recommended — gives everyone the same accounts)
 python seed_dev.py
 
 # 5. Run the dev server
@@ -76,6 +76,33 @@ python run.py                 # http://localhost:5000
 ```
 
 Quick check the server is up: `GET http://localhost:5000/api/health` → `{"status": "ok"}`.
+
+### How the team shares data
+
+The database (`swaplah.db`) is a local SQLite file and is **deliberately not
+committed to git** (see `.gitignore`) — a binary DB causes merge conflicts and
+would leak password hashes into the repo. This is why an account you register
+on one machine does not exist on another: each machine has its own file.
+
+To get a consistent dataset on every machine, run `python seed_dev.py` after
+cloning. It is idempotent (safe to re-run) and creates these loginable accounts:
+
+| Email | Password | Role |
+|-------|----------|------|
+| `admin@mymail.nyp.edu.sg` | `Password123` | Admin |
+| `241369c@mymail.nyp.edu.sg` | `Password123` | Student (Shafiya) |
+| `267367c@mymail.nyp.edu.sg` | `Password123` | Student (henry) |
+| `250001a@mymail.nyp.edu.sg` | `Password123` | Student (Alice) |
+| `250002b@mymail.nyp.edu.sg` | `Password123` | Student (Bob) |
+| `250003c@mymail.nyp.edu.sg` | `Password123` | Student (Charlie) |
+
+Admin actions live under a single dedicated `admin@` account, kept separate
+from the personal student accounts. On a machine where an account already
+exists, the seeder leaves its original password untouched; the `Password123`
+above applies only to accounts created fresh by the seed.
+
+If you need to share a *specific* real dataset instead of seeded demo data,
+add new rows to `seed_dev.py` and commit that — never commit the `.db` file.
 
 ---
 
@@ -130,12 +157,15 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/listings` | public | View all active listings |
 | GET | `/api/listings/<id>` | public | View single listing details |
 
-### Offers & Transactions (US-02, US-03, US-12, US-13)
+### Offers & Transactions (US-02, US-03, US-12, US-13, US-22, US-23)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/offers` | required | US-02/03 — Submit price or swap offer |
 | GET | `/api/offers/listing/<id>` | required | US-12 — View pending offers (seller only) |
 | PUT | `/api/offers/<id>/accept` | required | US-13 — Accept offer + auto-reject others |
+| PUT | `/api/offers/<id>/reject` | required | US-22 — Reject a single pending offer |
+| GET | `/api/offers/mine` | required | US-22 — View own submitted offers (buyer) |
+| GET | `/api/transactions` | required | US-23 — View own transaction history (buyer or seller) |
 
 ### Reviews & Trust (US-09, US-10, US-19/US-29, US-20, US-30, US-39, US-40)
 | Method | Endpoint | Auth | Description |
