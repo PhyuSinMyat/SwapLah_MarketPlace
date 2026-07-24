@@ -124,6 +124,25 @@ def _create_reviews_table(db):
     """)
 
 
+def _create_review_responses_table(db):
+    """One public seller response per review (US-39).
+
+    UNIQUE(review_id) enforces the one-response-per-review rule at the
+    database level (US-39 AC3 / DoD) — the route's 409 pre-check is a
+    courtesy; the constraint is the guarantee. responder_id is recorded for
+    audit even though it always equals the review's reviewee_id today.
+    """
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS review_responses (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            review_id     INTEGER NOT NULL UNIQUE REFERENCES reviews(id),
+            responder_id  INTEGER NOT NULL REFERENCES users(id),
+            response_text TEXT    NOT NULL,
+            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 def _create_listings_table(db):
     """Schema for the Listings epic (US-06 Create, US-07 Edit).
 
@@ -269,6 +288,7 @@ def init_db():
     db = get_db()
     _create_stub_tables(db)
     _create_reviews_table(db)
+    _create_review_responses_table(db)
     _create_listings_table(db)
     _migrate_listings_columns(db)
     _migrate_admin_columns(db)

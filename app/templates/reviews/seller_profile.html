@@ -109,6 +109,32 @@
             <p class="mb-0">
               {{ r.comment if r.comment else 'No comment.' }}
             </p>
+
+            {# ── US-39: the seller's single public response, beneath the review ── #}
+            {% if r.response_text %}
+              <div class="review-response border-start border-3 rounded bg-light p-2 ps-3 mt-2"
+                   data-review-id="{{ r.id }}">
+                <div class="d-flex justify-content-between align-items-start">
+                  <small class="fw-bold">Response from {{ seller.display_name }}</small>
+                  <small class="text-muted">{{ (r.response_date | string)[:10] }}</small>
+                </div>
+                <p class="mb-0 response-text">{{ r.response_text }}</p>
+              </div>
+            {% elif session.get('user_id') == seller.id %}
+              {# Reviewed seller viewing their own profile: offer the one-time
+                 respond form (POSTs to the US-39 API, which stays the source
+                 of truth for ownership/duplicate/length rules). #}
+              <form class="respond-form mt-2" data-review-id="{{ r.id }}">
+                <textarea class="form-control form-control-sm response-input" rows="2"
+                          maxlength="500" placeholder="Post one public response to this review…"
+                          aria-label="Response to this review"></textarea>
+                <div class="respond-error alert alert-danger d-none py-1 px-2 mt-1 mb-0"
+                     role="alert" aria-live="polite"></div>
+                <button type="submit" class="btn btn-sm btn-outline-primary mt-1">
+                  Post response
+                </button>
+              </form>
+            {% endif %}
           </div>
         </div>
       {% endfor %}
@@ -123,5 +149,36 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      // US-39: submit a seller response inline; API errors shown in place.
+      document.querySelectorAll('.respond-form').forEach(function (form) {
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          const errorBox = form.querySelector('.respond-error');
+          errorBox.classList.add('d-none');
+          try {
+            const resp = await fetch('/api/reviews/' + form.dataset.reviewId + '/response', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ response_text: form.querySelector('.response-input').value }),
+            });
+            if (resp.status === 201) {
+              window.location.reload();
+              return;
+            }
+            const body = await resp.json().catch(() => null);
+            errorBox.textContent = (body && body.error) ||
+              'Could not post response (HTTP ' + resp.status + ').';
+            errorBox.classList.remove('d-none');
+          } catch (err) {
+            errorBox.textContent = 'Network error — please try again.';
+            errorBox.classList.remove('d-none');
+          }
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
