@@ -1,0 +1,111 @@
+{% extends 'base.html' %}
+{% block title %}My Offers | SwapLah{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-4">My Offers</h1>
+
+{# ── Loading state ── #}
+<div id="loading" class="text-muted py-5 text-center">Loading your offers…</div>
+
+{# ── Empty state (US-22: no offers submitted yet) ── #}
+<div id="empty" class="text-center py-5 d-none">
+  <p class="text-muted mb-3">You haven't made any offers yet.</p>
+  <a href="/listings" class="btn btn-primary">Browse the marketplace</a>
+</div>
+
+{# ── Generic error state ── #}
+<div id="error" class="alert alert-danger d-none" role="alert"></div>
+
+{# ── Offers table ── #}
+<div id="offers-wrap" class="table-responsive d-none">
+  <table class="table align-middle">
+    <thead>
+      <tr>
+        <th scope="col">Listing</th>
+        <th scope="col">Offer</th>
+        <th scope="col">Status</th>
+        <th scope="col">Submitted</th>
+      </tr>
+    </thead>
+    <tbody id="offers-body"></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function show(id) { document.getElementById(id).classList.remove('d-none'); }
+  function hide(id) { document.getElementById(id).classList.add('d-none'); }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text == null ? '' : String(text);
+    return div.innerHTML;
+  }
+
+  // US-22 AC4: a rejected offer must be clearly visible here alongside
+  // pending/accepted ones — status is rendered as a plain colour-coded badge.
+  const STATUS_BADGES = {
+    pending: 'text-bg-warning',
+    accepted: 'text-bg-success',
+    rejected: 'text-bg-danger',
+  };
+
+  function offerSummary(offer) {
+    if (offer.offer_type === 'swap') {
+      return 'Swap for: ' + escapeHtml(offer.swap_listing_title || 'an item you offered');
+    }
+    return '$' + Number(offer.price_offer).toFixed(2);
+  }
+
+  function renderOffers(offers) {
+    hide('loading');
+    if (!offers.length) {
+      show('empty');
+      return;
+    }
+
+    const tbody = document.getElementById('offers-body');
+    tbody.innerHTML = offers.map((offer) => {
+      const badgeClass = STATUS_BADGES[offer.status] || 'text-bg-secondary';
+      const date = offer.created_at ? offer.created_at.slice(0, 10) : '';
+      return `
+        <tr>
+          <td><a href="/listings/${offer.listing_id}">${escapeHtml(offer.listing_title)}</a></td>
+          <td>${offerSummary(offer)}</td>
+          <td><span class="badge ${badgeClass}">${escapeHtml(offer.status)}</span></td>
+          <td>${escapeHtml(date)}</td>
+        </tr>`;
+    }).join('');
+    show('offers-wrap');
+  }
+
+  async function loadMyOffers() {
+    let resp;
+    try {
+      resp = await fetch('/api/offers/mine');
+    } catch (e) {
+      hide('loading');
+      show('error');
+      document.getElementById('error').textContent = 'Could not load your offers. Please try again.';
+      return;
+    }
+
+    if (resp.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    if (!resp.ok) {
+      hide('loading');
+      show('error');
+      document.getElementById('error').textContent = 'Something went wrong loading your offers.';
+      return;
+    }
+
+    const data = await resp.json();
+    renderOffers(data.offers);
+  }
+
+  loadMyOffers();
+</script>
+{% endblock %}

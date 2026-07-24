@@ -7,13 +7,20 @@ PUT  /api/offers/<id>/reject  — Reject an offer (seller only)
 GET  /api/offers/mine         — View own submitted offers (buyer only)
 GET  /api/transactions        — View transaction history
 
+GET  /offers/mine             — page: buyer's own submitted offers
+GET  /transactions            — page: transaction history
+
+Auth pattern matches the rest of the app (see app/reviews/routes.py):
+  API endpoints → 401 with an empty body when unauthenticated.
+  Page routes   → redirect to /login when unauthenticated.
+
 No blueprint-level url_prefix (matching listings_bp/reviews_bp) — each
-route spells out its own full "/api/..." path instead, so a future page
-route (e.g. a server-rendered "my offers" view) can share this blueprint
-without colliding with its JSON counterpart.
+route spells out its own full path, since a shared "/api" prefix would
+make it impossible to register the plain page routes above alongside
+their JSON counterparts on the same blueprint.
 """
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session, redirect, render_template
 from app.auth.routes import require_auth, get_current_user_id
 from app.db import get_db
 from app.offers.validators import (
@@ -27,6 +34,13 @@ from app.offers.validators import (
 )
 
 offers_bp = Blueprint("offers", __name__)
+
+
+def _page_auth_required():
+    """Redirect to /login if not logged in, else None (mirrors reviews_bp)."""
+    if not session.get('user_id'):
+        return redirect('/login')
+    return None
 
 
 def _validate_listing(listing_id, buyer_id, conn):
@@ -487,4 +501,31 @@ def get_transaction_history():
     }), 200
 
 
-# Additional routes will be added in subsequent steps
+# ---------------------------------------------------------------------------
+# Page routes (server-rendered frontend for Offers & Transactions)
+# ---------------------------------------------------------------------------
+
+@offers_bp.route("/offers/mine", methods=["GET"])
+def my_offers_page():
+    """US-22 AC4: page listing the buyer's own submitted offers.
+
+    Loads client-side from GET /api/offers/mine so a buyer can see a
+    rejected offer's status without needing listing-owner access.
+    """
+    guard = _page_auth_required()
+    if guard:
+        return guard
+    return render_template('offers/my_offers.html', protected=True)
+
+
+@offers_bp.route("/transactions", methods=["GET"])
+def transaction_history_page():
+    """US-23 AC3/AC4: page listing the current user's transaction history.
+
+    Loads client-side from GET /api/transactions; one shared page serves
+    both the buyer and seller view, same as the JSON endpoint underneath.
+    """
+    guard = _page_auth_required()
+    if guard:
+        return guard
+    return render_template('offers/transactions.html', protected=True)
