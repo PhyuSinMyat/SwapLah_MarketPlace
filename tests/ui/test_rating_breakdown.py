@@ -54,6 +54,28 @@ def _require_server():
         pytest.skip(f'No dev server reachable at {BASE_URL} — run `python run.py` first')
 
 
+def _reset_session(driver):
+    """Guarantee a logged-out browser before registering fresh test users.
+
+    This module's two tests share one Chrome instance (module-scoped driver),
+    and the first test leaves the browser logged in as its buyer. Relying on
+    driver.delete_all_cookies() alone raced under CI's headless Chromium: a
+    dev/CI machine occasionally observed the old session cookie still being
+    sent on the very next fetch(), causing /api/register to see
+    session['user_id'] still set and short-circuit into its "already logged
+    in" 302 branch (see AC1/AC2's `assert resp['status'] == 201` failing with
+    a 302 instead). POSTing to /api/logout first clears the session
+    server-side and returns an explicit Set-Cookie deletion, which is a real
+    HTTP round trip rather than a WebDriver-protocol side channel — so unlike
+    delete_all_cookies(), the browser can't still be holding a valid cookie
+    once this call returns. 401 (nothing to log out of) is expected and fine.
+    """
+    driver.get(BASE_URL)
+    _api(driver, 'POST', '/api/logout')
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
+
+
 def _api(driver, method, path, payload=None):
     """Same-origin fetch from the loaded page; returns {status, body}."""
     return driver.execute_async_script(
@@ -148,9 +170,7 @@ def _seed_reviews_via_apis(driver, seller, buyer, ratings):
 
 def test_us30_breakdown_renders_correct_tier_counts(driver):
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')
@@ -171,9 +191,7 @@ def test_us30_breakdown_renders_correct_tier_counts(driver):
 
 def test_us30_empty_state_no_ratings_yet(driver):
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     fresh_seller = _register(driver, 'fresh')
     viewer = _register(driver, 'viewer')
