@@ -9,6 +9,8 @@ from app.reviews.utils import (
     calculate_rating_breakdown,
     parse_review_filters,
     validate_response_text,
+    validate_review_report,
+    REVIEW_REPORT_REASONS,
 )
 
 
@@ -106,6 +108,60 @@ def test_us30_breakdown_counts_match_total():
 def test_us30_breakdown_ignores_out_of_range_defensively():
     """A junk rating can't occur (DB CHECK) but must not crash the page."""
     assert calculate_rating_breakdown(_r(5, 99)) == {5: 1, 4: 0, 3: 0, 2: 0, 1: 0}
+
+
+# ---------------------------------------------------------------------------
+# US-49 — average calculation ACs (server-side, 1 dp)
+# ---------------------------------------------------------------------------
+
+def test_us49_ac2_average_4_3_5_is_4_0():
+    """AC2: ratings 4, 3, 5 → 4.0 (sum / count)."""
+    assert calculate_average_rating(_r(4, 3, 5)) == 4.0
+
+
+def test_us49_ac4_rounding_one_decimal_place():
+    """AC4: ratings 5, 4, 4 → 4.3, never 4.33/4.333."""
+    assert calculate_average_rating(_r(5, 4, 4)) == 4.3
+
+
+def test_us49_ac6_average_updates_with_new_review():
+    """AC6: three reviews at 4.0 plus a new 5★ → 4.3 (17/4 = 4.25, half-up)."""
+    assert calculate_average_rating(_r(4, 4, 4)) == 4.0
+    assert calculate_average_rating(_r(4, 4, 4, 5)) == 4.3
+
+
+# ---------------------------------------------------------------------------
+# validate_review_report — US-50 (AC2 required fields / reason whitelist)
+# ---------------------------------------------------------------------------
+
+def test_us50_ac2_missing_reason_rejected():
+    assert validate_review_report(None, 'This review is fake') is not None
+    assert validate_review_report('', 'This review is fake') is not None
+
+
+def test_us50_ac2_invalid_reason_rejected():
+    """Reason must come from the dropdown whitelist."""
+    assert validate_review_report('Because I said so', 'desc') is not None
+
+
+def test_us50_ac2_missing_description_rejected():
+    for reason in REVIEW_REPORT_REASONS[:1]:
+        assert validate_review_report(reason, None) is not None
+        assert validate_review_report(reason, '') is not None
+        assert validate_review_report(reason, '   \n ') is not None
+
+
+def test_us50_description_over_1000_chars_rejected():
+    assert validate_review_report('Spam', 'x' * 1001) is not None
+
+
+def test_us50_valid_report_passes():
+    for reason in REVIEW_REPORT_REASONS:
+        assert validate_review_report(reason, 'Contains personal attacks') is None
+
+
+def test_us50_non_string_description_rejected():
+    assert validate_review_report('Spam', 42) is not None
 
 
 # ---------------------------------------------------------------------------

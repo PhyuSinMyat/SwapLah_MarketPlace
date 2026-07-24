@@ -8,6 +8,17 @@ VALID_SORT_VALUES = frozenset({'newest', 'oldest'})
 VALID_RATING_VALUES = frozenset({1, 2, 3, 4, 5})
 MAX_RESPONSE_LENGTH = 500
 
+# US-50: reason dropdown options for reporting a review. Mirrors the story
+# wording ("abusive, fake, or off-topic") plus the reports epic's catch-alls.
+REVIEW_REPORT_REASONS = (
+    'Abusive or Harassment',
+    'Fake Review',
+    'Off-topic',
+    'Spam',
+    'Other',
+)
+MAX_REPORT_DESCRIPTION_LENGTH = 1000  # matches the listing-reports limit
+
 
 def calculate_average_rating(reviews):
     """Return float average rounded to 1 dp (half-up rounding), or None.
@@ -107,6 +118,23 @@ def check_duplicate_review(db, transaction_id, reviewer_id):
 # ---------------------------------------------------------------------------
 # Seller response helpers (US-39)
 # ---------------------------------------------------------------------------
+
+def validate_review_report(reason, description):
+    """Return an error string for an invalid report body, or None (US-50 AC2).
+
+    Reason must be one of the dropdown's REVIEW_REPORT_REASONS; description is
+    required, non-empty after trimming, and capped at
+    MAX_REPORT_DESCRIPTION_LENGTH (same bound as listing reports). Non-string
+    inputs count as missing rather than crashing.
+    """
+    if not reason or reason not in REVIEW_REPORT_REASONS:
+        return 'Please select a valid reason'
+    if not isinstance(description, str) or not description.strip():
+        return 'Description is required'
+    if len(description.strip()) > MAX_REPORT_DESCRIPTION_LENGTH:
+        return f'Description must be at most {MAX_REPORT_DESCRIPTION_LENGTH} characters'
+    return None
+
 
 def validate_response_text(text):
     """Return an error string for an invalid response body, or None if valid.

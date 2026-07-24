@@ -54,9 +54,9 @@
             {% endfor %}
           </div>
         {% else %}
-          {# US-10 AC3 / US-30 AC3: no reviews — no breakdown rendered #}
+          {# US-10 AC3 / US-30 AC3 / US-49 AC5: no reviews — N/A + count 0 #}
           <p class="mb-0 text-muted">No ratings yet.</p>
-          <small class="text-muted">Average: N/A</small>
+          <small class="text-muted">Average: N/A · <span class="review-count">0 reviews</span></small>
         {% endif %}
       </div>
     </div>
@@ -135,6 +135,35 @@
                 </button>
               </form>
             {% endif %}
+
+            {# ── US-50: report an inappropriate review (not your own) ── #}
+            {% if session.get('user_id') != r.reviewer_id %}
+              <div class="mt-2">
+                <button type="button"
+                        class="btn btn-sm btn-link text-muted p-0 report-toggle"
+                        data-review-id="{{ r.id }}">Report review</button>
+                <form class="report-form d-none mt-2" data-review-id="{{ r.id }}">
+                  <select class="form-select form-select-sm report-reason"
+                          aria-label="Report reason" style="max-width: 16rem;">
+                    <option value="">Select a reason…</option>
+                    {% for reason in report_reasons %}
+                      <option value="{{ reason }}">{{ reason }}</option>
+                    {% endfor %}
+                  </select>
+                  <textarea class="form-control form-control-sm mt-2 report-description"
+                            rows="2" maxlength="1000"
+                            placeholder="Describe the problem with this review…"
+                            aria-label="Report description"></textarea>
+                  <div class="report-error alert alert-danger d-none py-1 px-2 mt-1 mb-0"
+                       role="alert" aria-live="polite"></div>
+                  <button type="submit" class="btn btn-sm btn-outline-danger mt-1">
+                    Submit report
+                  </button>
+                </form>
+                <div class="report-success alert alert-success d-none py-1 px-2 mt-1 mb-0"
+                     role="alert" aria-live="polite"></div>
+              </div>
+            {% endif %}
           </div>
         </div>
       {% endfor %}
@@ -152,6 +181,47 @@
   <script>
     (function () {
       'use strict';
+      // US-50: toggle + submit a review report; API errors shown in place.
+      document.querySelectorAll('.report-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const form = btn.parentElement.querySelector('.report-form');
+          form.classList.toggle('d-none');
+        });
+      });
+      document.querySelectorAll('.report-form').forEach(function (form) {
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          const errorBox = form.querySelector('.report-error');
+          errorBox.classList.add('d-none');
+          try {
+            const resp = await fetch('/api/reviews/' + form.dataset.reviewId + '/report', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                reason: form.querySelector('.report-reason').value,
+                description: form.querySelector('.report-description').value,
+              }),
+            });
+            if (resp.status === 201) {
+              const wrapper = form.parentElement;
+              form.classList.add('d-none');
+              wrapper.querySelector('.report-toggle').classList.add('d-none');
+              const okBox = wrapper.querySelector('.report-success');
+              okBox.textContent = 'Report submitted — an admin will take a look.';
+              okBox.classList.remove('d-none');
+              return;
+            }
+            const body = await resp.json().catch(() => null);
+            errorBox.textContent = (body && body.error) ||
+              'Could not submit report (HTTP ' + resp.status + ').';
+            errorBox.classList.remove('d-none');
+          } catch (err) {
+            errorBox.textContent = 'Network error — please try again.';
+            errorBox.classList.remove('d-none');
+          }
+        });
+      });
+
       // US-39: submit a seller response inline; API errors shown in place.
       document.querySelectorAll('.respond-form').forEach(function (form) {
         form.addEventListener('submit', async function (event) {

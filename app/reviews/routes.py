@@ -11,6 +11,10 @@ US-39  POST /api/reviews/<review_id>/response      — seller's one public
         response per review (rendered beneath the review on the profile)
 US-40  GET  /reviews/pending                       — my transactions still
         awaiting a review from me, linking to the US-29 form
+US-49  (profile rating summary: average/count/empty-state delivered under
+        US-09/US-10; this sprint adds the empty-state review count)
+US-50  POST /api/reviews/<review_id>/report        — report an inappropriate
+        review (surfaced to admins on the US-45 reports panel)
 
 Auth pattern (matches Bhargavi's auth epic):
   API endpoints  → 401 empty body when unauthenticated
@@ -35,6 +39,8 @@ from .utils import (
     enforce_review_authorisation,
     check_duplicate_review,
     validate_response_text,
+    validate_review_report,
+    REVIEW_REPORT_REASONS,
 )
 
 # A review is only allowed once a deal is finalised. The offers epic writes
@@ -87,7 +93,7 @@ def _fetch_reviews(db, seller_id, sort, rating):
     response_text/response_date (NULL when the review has no response yet).
     """
     base = (
-        'SELECT r.id, r.rating, r.comment, r.created_at, '
+        'SELECT r.id, r.reviewer_id, r.rating, r.comment, r.created_at, '
         '       u.display_name AS reviewer_name, '
         '       rr.response_text, rr.created_at AS response_date '
         'FROM reviews r '
@@ -215,6 +221,7 @@ def seller_profile(seller_id):
         average_rating=average,
         review_count=total,
         rating_breakdown=breakdown,
+        report_reasons=REVIEW_REPORT_REASONS,
     )
 
 
@@ -300,7 +307,9 @@ def submit_review():
         db.commit()
     except sqlite3.IntegrityError:
         # Backstop for a race that slips past check_duplicate_review (the
-        # UNIQUE(transaction_id, reviewer_id) constraint catches it).
+        # UNIQUE(transaction_id, reviewer_id) constraint catches it). Roll
+        # back so the failed INSERT's transaction releases its lock.
+        db.rollback()
         return jsonify({'error': 'You have already reviewed this transaction'}), 409
     return jsonify({'message': 'Review submitted successfully'}), 201
 
@@ -381,7 +390,9 @@ def submit_review_response(review_id):
         db.commit()
     except sqlite3.IntegrityError:
         # UNIQUE(review_id) — the database-level one-response-per-review
-        # rule (US-39 AC3 / DoD) — rejected a duplicate response.
+        # rule (US-39 AC3 / DoD) — rejected a duplicate response. Roll back
+        # so the failed INSERT's transaction releases its lock.
+        db.rollback()
         return jsonify({'error': 'Only one response is permitted per review'}), 409
     return jsonify({'message': 'Response posted successfully'}), 201
 
@@ -430,3 +441,76 @@ def pending_reviews_page():
         'reviews/pending_reviews.html',
         pending=[dict(row) for row in pending],
     )
+
+
+# ---------------------------------------------------------------------------
+# US-50  POST /api/reviews/<review_id>/report — report an inappropriate review
+# ---------------------------------------------------------------------------
+
+@reviews_bp.route('/api/reviews/<int:review_id>/report', methods=['POST'])
+def report_review(review_id):
+    """US-50: report an abusive/fake/off-topic review to the admins.
+
+    AC1 201 saved as PENDING · AC2 400 missing/invalid reason or description ·
+    AC3 403 reporting your own review · AC4 409 duplicate (enforced purely by
+    the UNIQUE(review_id, reporter_id) constraint — no read-then-write race) ·
+    AC7 401 unauthenticated (the page hosting the form redirects to /login).
+    The reported review stays visible and counted until an admin acts (AC5).
+    """
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
+    db = get_db()
+    review = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT id, reviewer_id FROM reviews WHERE id = ?', (review_id,)
+    ).fetchone()
+    if not review:
+        return jsonify({'error': 'Review not found'}), 404
+    if review['reviewer_id'] == _current_user_id():
+        return jsonify({'error': 'You cannot report your own review'}), 403
+
+    data = request.get_json(silent=True) or {}
+    err = validate_review_report(data.get('reason'), data.get('description'))
+    if err:
+        return jsonify({'error': err}), 400
+
+    try:
+        db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+            'INSERT INTO review_reports '
+            '(review_id, reporter_id, reason, description) '
+            'VALUES (?, ?, ?, ?)',
+            (review_id, _current_user_id(), data['reason'],
+             data['description'].strip()),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        # UNIQUE(review_id, reporter_id) — the database-level duplicate guard
+        # (US-50 AC4 / DoD). Roll back so the failed INSERT's implicit
+        # transaction releases its lock before the response goes out.
+        db.rollback()
+        return jsonify({'error': 'You have already reported this review'}), 409
+    return jsonify({'message': 'Report submitted successfully.'}), 201
+
+
+def fetch_review_reports_for_admin(db):
+    """All review reports for the US-45 admin reports panel (US-50 AC6).
+
+    Joined to the review and both users so the panel can show reporter id +
+    name, the review id, its author, reason, description, timestamp and
+    status. Newest first, mirroring the listing-reports queue. Called from
+    app/admin/pages.py (display only — admin actions on review reports are a
+    later story).
+    """
+    rows = db.execute(
+        'SELECT vr.id, vr.review_id, vr.reporter_id, vr.reason, '
+        '       vr.description, vr.status, vr.submitted_at, '
+        '       reporter.display_name AS reporter_name, '
+        '       author.display_name  AS review_author_name '
+        'FROM review_reports vr '
+        'JOIN reviews r ON r.id = vr.review_id '
+        'JOIN users reporter ON reporter.id = vr.reporter_id '
+        'JOIN users author  ON author.id  = r.reviewer_id '
+        'ORDER BY vr.submitted_at DESC, vr.id DESC'
+    ).fetchall()
+    return [dict(row) for row in rows]

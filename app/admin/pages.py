@@ -19,6 +19,7 @@ app/__init__.py only governs /api/ paths.
 from flask import render_template, redirect, session, abort, flash
 
 from app.db import get_db
+from app.reviews.routes import fetch_review_reports_for_admin  # US-50 AC6
 from . import admin_bp
 from .routes import _fetch_reports, _fetch_users
 from .utils import ACCOUNT_STATUS_ACTIVE
@@ -83,6 +84,7 @@ def reports_page():
         return denied
     return render_template(
         'admin/reports.html', reports=_fetch_reports(db), protected=True,
+        review_reports=fetch_review_reports_for_admin(db),  # US-50 AC6
     )
 
 

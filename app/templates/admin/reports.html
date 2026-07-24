@@ -77,6 +77,44 @@
 {% else %}
 <p id="no-reports">No reports to review.</p>
 {% endif %}
+
+{# ── US-50 (Reviews & Trust epic): reports against REVIEWS, shown in the same
+   panel per the story's DoD. Display-only for now — admin actions on review
+   reports are a later story. Added by the reviews epic; the listing-reports
+   table above is untouched. ── #}
+<h2 class="h5 mt-4 mb-3">Reported reviews</h2>
+{% if review_reports %}
+<div class="table-responsive">
+  <table class="table align-middle" id="review-reports-table">
+    <thead>
+      <tr>
+        <th>Review</th>
+        <th>Review author</th>
+        <th>Reporter</th>
+        <th>Reason</th>
+        <th>Description</th>
+        <th>Submitted</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for vr in review_reports %}
+      <tr data-review-report-row data-review-report-id="{{ vr.id }}">
+        <td class="review-report-review">#{{ vr.review_id }}</td>
+        <td class="review-report-author">{{ vr.review_author_name }}</td>
+        <td class="review-report-reporter">{{ vr.reporter_name }} (id {{ vr.reporter_id }})</td>
+        <td class="review-report-reason">{{ vr.reason }}</td>
+        <td class="review-report-description">{{ vr.description }}</td>
+        <td class="review-report-submitted">{{ vr.submitted_at }}</td>
+        <td class="review-report-status" data-status="{{ vr.status }}">{{ vr.status }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p id="no-review-reports" class="text-muted">No reported reviews.</p>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
