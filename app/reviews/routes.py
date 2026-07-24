@@ -222,6 +222,19 @@ def seller_profile(seller_id):
 # US-19  POST /api/reviews
 # ---------------------------------------------------------------------------
 
+def _validate_comment(comment):
+    """Error string for an invalid optional comment, else None.
+
+    The 500-char cap came from the security epic's max-length sweep; kept in
+    this helper so _validate_submit_body stays within the return-count lint.
+    """
+    if comment is not None and not isinstance(comment, str):
+        return 'comment must be a string'
+    if isinstance(comment, str) and len(comment) > 500:
+        return 'comment must not exceed 500 characters'
+    return None
+
+
 def _validate_submit_body(data):
     """Validate POST body for submit_review. Returns error string or None."""
     if not data:
@@ -232,12 +245,7 @@ def _validate_submit_body(data):
         return 'rating is required'
     if not validate_rating(data['rating']):
         return 'rating must be an integer between 1 and 5'
-    comment = data.get('comment')
-    if comment is not None and not isinstance(comment, str):
-        return 'comment must be a string'
-    if isinstance(comment, str) and len(comment) > 500:
-        return 'comment must not exceed 500 characters'
-    return None
+    return _validate_comment(data.get('comment'))
 
 
 def _get_transaction(db, transaction_id):
