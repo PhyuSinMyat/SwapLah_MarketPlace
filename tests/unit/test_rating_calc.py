@@ -155,6 +155,19 @@ def test_us39_surrounding_whitespace_not_counted():
 # parse_review_filters — US-20
 # ---------------------------------------------------------------------------
 
+def test_us20_empty_rating_param_means_no_filter():
+    """?rating= (empty — the page form's 'All ratings' option) is NOT an error.
+
+    The profile filter form always submits rating= alongside sort=; treating
+    the empty string as invalid silently reset sort to default, making the
+    sort dropdown a no-op on the page (caught by the US-20 Selenium test).
+    """
+    assert parse_review_filters({'sort': 'oldest', 'rating': ''}) == ('oldest', None, None)
+
+
+def test_us20_empty_rating_keeps_default_sort():
+    assert parse_review_filters({'rating': ''}) == ('newest', None, None)
+
 def test_us20_defaults_are_valid():
     """Empty args → sort='newest', rating=None, no error."""
     sort, rating, err = parse_review_filters({})
