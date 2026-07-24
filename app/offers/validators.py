@@ -71,6 +71,32 @@ def validate_offer_ownership(listing_seller_id, buyer_id):
     return True, None
 
 
+def validate_offer_acceptance(offer, current_user_id):
+    """Validate an offer can be accepted by current_user_id (US-13).
+
+    Args:
+        offer: dict-like row with seller_id, listing_status, status
+            (e.g. a sqlite3.Row or plain dict)
+        current_user_id: ID of the user attempting the acceptance
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None, status_code: int or None)
+    """
+    if offer is None:
+        return False, "Offer not found", 404
+
+    if offer["seller_id"] != current_user_id:
+        return False, "Only listing owner can accept offers", 403
+
+    if offer["listing_status"] != 'active':
+        return False, "Cannot accept offer on deleted or unavailable listing", 400
+
+    if offer["status"] != "pending":
+        return False, f"This offer has already been {offer['status']}", 409
+
+    return True, None, None
+
+
 def validate_offer_rejection(offer, current_user_id):
     """Validate an offer can be rejected by current_user_id (US-22).
 

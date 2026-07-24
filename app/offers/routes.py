@@ -16,6 +16,7 @@ from app.offers.validators import (
     validate_swap_listing_id,
     validate_offer_ownership,
     validate_offer_type,
+    validate_offer_acceptance,
     validate_offer_rejection,
     derive_transaction_fields
 )
@@ -314,30 +315,6 @@ def _create_transaction(offer, conn):
     return cursor.lastrowid, transaction_type
 
 
-def _validate_offer_acceptance(offer, current_user_id):
-    """Validate offer can be accepted (ownership, status, listing).
-
-    Returns: error_response or None
-    """
-    if not offer:
-        return jsonify({"error": "Offer not found"}), 404
-
-    if offer["seller_id"] != current_user_id:
-        return jsonify({"error": "Only listing owner can accept offers"}), 403
-
-    if offer["listing_status"] != 'active':
-        return jsonify({
-            "error": "Cannot accept offer on deleted or unavailable listing"
-        }), 400
-
-    if offer["status"] != "pending":
-        return jsonify({
-            "error": f"This offer has already been {offer['status']}"
-        }), 409
-
-    return None
-
-
 @offers_bp.route("/offers/<int:offer_id>/accept", methods=["PUT"])
 @require_auth
 def accept_offer(offer_id):
@@ -350,9 +327,9 @@ def accept_offer(offer_id):
 
     # AC6, AC7, AC8: Validate offer can be accepted
     offer = _get_offer_with_listing(offer_id, conn)
-    error_response = _validate_offer_acceptance(offer, current_user_id)
-    if error_response:
-        return error_response
+    is_valid, error, status_code = validate_offer_acceptance(offer, current_user_id)
+    if not is_valid:
+        return jsonify({"error": error}), status_code
 
     # AC4: Atomic operation with rollback
     try:
