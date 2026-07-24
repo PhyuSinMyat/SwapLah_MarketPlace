@@ -64,6 +64,21 @@ def _api(driver, method, path, payload=None):
     )
 
 
+def _reset_session(driver):
+    """Log out server-side before clearing cookies (anti-flake).
+
+    delete_all_cookies() alone raced under CI's headless Chromium — the old
+    session cookie could still ride the next fetch(), so /api/register saw a
+    live session (same fix as test_rating_breakdown.py). A real POST
+    /api/logout round trip guarantees the session is gone; 401 when not
+    logged in is expected and fine.
+    """
+    driver.get(BASE_URL)
+    _api(driver, 'POST', '/api/logout')
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
+
+
 def _register(driver, role):
     """Create a throwaway account via POST /api/register; returns credentials."""
     token = uuid.uuid4().hex[:10]
@@ -145,9 +160,7 @@ def _reviewed_seller(driver, seller, buyer, reviews):
 def test_us09_ac2_no_ratings_message_shown(driver):
     """AC2: seller with no reviews → empty-state text visible on profile page."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     fresh_seller = _register(driver, 'seller')
     viewer = _register(driver, 'viewer')
@@ -168,9 +181,7 @@ def test_us09_ac2_no_ratings_message_shown(driver):
 def test_us09_ac1_average_and_count_displayed(driver):
     """AC1: seller with ratings 5 and 4 shows average '4.5' and '2 reviews'."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')
@@ -190,9 +201,7 @@ def test_us09_ac1_average_and_count_displayed(driver):
 def test_us09_ac4_review_details_visible(driver):
     """AC4: a review shows reviewer name, star rating, date and comment."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')

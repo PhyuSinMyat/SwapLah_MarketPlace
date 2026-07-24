@@ -67,6 +67,21 @@ def _api(driver, method, path, payload=None):
     )
 
 
+def _reset_session(driver):
+    """Log out server-side before clearing cookies (anti-flake).
+
+    delete_all_cookies() alone raced under CI's headless Chromium — the old
+    session cookie could still ride the next fetch(), so /api/register saw a
+    live session (same fix as test_rating_breakdown.py). A real POST
+    /api/logout round trip guarantees the session is gone; 401 when not
+    logged in is expected and fine.
+    """
+    driver.get(BASE_URL)
+    _api(driver, 'POST', '/api/logout')
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
+
+
 def _register(driver, role):
     """Create a throwaway account via POST /api/register; returns credentials."""
     token = uuid.uuid4().hex[:10]
@@ -137,9 +152,7 @@ def _reviewed_transaction(driver, seller, buyer, comment):
 
 def test_us39_seller_response_appears_beneath_review(driver):
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')

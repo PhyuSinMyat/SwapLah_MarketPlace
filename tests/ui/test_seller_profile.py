@@ -65,6 +65,21 @@ def _api(driver, method, path, payload=None):
     )
 
 
+def _reset_session(driver):
+    """Log out server-side before clearing cookies (anti-flake).
+
+    delete_all_cookies() alone raced under CI's headless Chromium — the old
+    session cookie could still ride the next fetch(), so /api/register saw a
+    live session (same fix as test_rating_breakdown.py). A real POST
+    /api/logout round trip guarantees the session is gone; 401 when not
+    logged in is expected and fine.
+    """
+    driver.get(BASE_URL)
+    _api(driver, 'POST', '/api/logout')
+    driver.delete_all_cookies()
+    driver.get(BASE_URL)
+
+
 def _register(driver, role):
     """Create a throwaway account via POST /api/register; returns credentials."""
     token = uuid.uuid4().hex[:10]
@@ -143,8 +158,7 @@ def _reviewed_seller(driver, seller, buyer, ratings):
 def test_us10_ac5_unauthenticated_redirects_to_login(driver):
     """AC5: not logged in → redirected to /login page."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
+    _reset_session(driver)
     driver.get(f'{BASE_URL}/users/2/profile')
     assert 'login' in driver.current_url.lower()
 
@@ -156,9 +170,7 @@ def test_us10_ac5_unauthenticated_redirects_to_login(driver):
 def test_us10_ac1_profile_page_loads(driver):
     """AC1: authenticated → page shows Display Name, average, count, reviews."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')
@@ -179,9 +191,7 @@ def test_us10_ac1_profile_page_loads(driver):
 def test_us10_ac2_average_one_decimal_place(driver):
     """AC2: ratings 4, 3, 5 → average shown as '4.0' (1 dp, not '4')."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')
@@ -199,9 +209,7 @@ def test_us10_ac2_average_one_decimal_place(driver):
 def test_us10_ac3_no_reviews_fallback(driver):
     """AC3: seller with no reviews → 'No reviews yet.' and 'N/A'."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     fresh_seller = _register(driver, 'fresh')
     viewer = _register(driver, 'viewer')
@@ -221,9 +229,7 @@ def test_us10_ac3_no_reviews_fallback(driver):
 def test_us20_sort_and_filter_controls_present(driver):
     """US-20: sort dropdown and rating filter exist once the seller has reviews."""
     _require_server()
-    driver.get(BASE_URL)
-    driver.delete_all_cookies()
-    driver.get(BASE_URL)
+    _reset_session(driver)
 
     seller = _register(driver, 'seller')
     buyer = _register(driver, 'buyer')
