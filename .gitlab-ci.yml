@@ -6,7 +6,17 @@
 # immediately and correctly if any individual stage fails").
 #
 # Secrets: never hardcode. Set SECRET_KEY in GitLab → Settings → CI/CD → Variables
-# (masked + protected). Tests inject their own key, so CI test jobs don't need it.
+# (masked + protected) for real deployments. unit-test/api-test/coverage never
+# touch it — pytest's conftest.py injects its own literal test key directly via
+# create_app(test_config), bypassing the OS environment entirely.
+#
+# ui-test is the one job that does need a real env var (it runs the app as an
+# actual subprocess via `python -c "...create_app().run(...)"`, not through
+# pytest's test_config). Its value comes from the CI_UI_TEST_SECRET_KEY GitLab
+# CI/CD variable (Settings → CI/CD → Variables) — NOT the same variable as the
+# protected production SECRET_KEY above, because that one is scoped to
+# protected branches only and wouldn't be available on feature-branch/MR
+# pipelines, which is exactly where ui-test needs to run.
 
 stages:
   - lint
@@ -42,16 +52,34 @@ lint:
 # ---------------------------------------------------------------------------
 # test — unit / api / ui as separate jobs (rubric wants distinct test stages)
 #        plus a combined coverage job for the real coverage number.
+#
+# Every job also writes --junitxml=report-*.xml and declares it under
+# artifacts.reports.junit, so GitLab renders a proper Tests tab (per-test
+# pass/fail, trend across pipelines) on top of the raw -v console log,
+# satisfying "tests and results are logged in the pipeline" beyond just
+# printing output. artifacts.when: always is required here — the default
+# (on_success) would silently drop the report exactly when it matters most:
+# a job whose tests failed.
 # ---------------------------------------------------------------------------
 unit-test:
   stage: test
   script:
-    - pytest tests/unit --no-cov -v
+    - pytest tests/unit --no-cov -v --junitxml=report-unit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report-unit.xml
+    expire_in: 1 week
 
 api-test:
   stage: test
   script:
-    - pytest tests/api --no-cov -v
+    - pytest tests/api --no-cov -v --junitxml=report-api.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report-api.xml
+    expire_in: 1 week
 
 ui-test:
   stage: test
@@ -66,7 +94,7 @@ ui-test:
     - apt-get update -qq && apt-get install -y -qq chromium chromium-driver
     - export PATH="/usr/lib/chromium-browser:$PATH"
   variables:
-    SECRET_KEY: "ci-ui-test-secret"
+    SECRET_KEY: $CI_UI_TEST_SECRET_KEY
     DATABASE: "ui_test.db"
     RATE_LIMIT_DISABLED: "true"
   script:
@@ -75,19 +103,26 @@ ui-test:
     - python -c "from app import create_app; create_app().run(host='0.0.0.0', port=5000)" &
     - SERVER_PID=$!
     - for i in $(seq 1 30); do curl -sf http://localhost:5000/api/health && break; sleep 1; done
-    - pytest tests/ui --no-cov -v
+    - pytest tests/ui --no-cov -v --junitxml=report-ui.xml
     - kill $SERVER_PID
+  artifacts:
+    when: always
+    reports:
+      junit: report-ui.xml
+    expire_in: 1 week
 
 coverage:
   stage: test
   script:
-    - pytest tests/unit tests/api --cov=app --cov-report=term-missing --cov-report=xml
+    - pytest tests/unit tests/api --cov=app --cov-report=term-missing --cov-report=xml --junitxml=report-coverage.xml
   coverage: '/^TOTAL.+?(\d+\%)$/'
   artifacts:
+    when: always
     reports:
       coverage_report:
         coverage_format: cobertura
         path: coverage.xml
+      junit: report-coverage.xml
     expire_in: 1 week
 
 # ---------------------------------------------------------------------------

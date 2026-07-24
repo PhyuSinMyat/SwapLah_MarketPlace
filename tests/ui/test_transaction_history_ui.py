@@ -3,6 +3,7 @@
 Covers:
   US-23 AC3: buyer can see a completed transaction in their history
   US-23 AC4: seller can see the same completed transaction in their history
+  US-43 AC1/AC2: transaction status is displayed clearly on the same page
 
 Skips cleanly (never fails) when Selenium, a browser, or a running dev
 server is unavailable. Run for real locally:
@@ -176,6 +177,30 @@ def test_us23_ac4_seller_sees_completed_transaction(driver):
     row_text = driver.find_element(By.ID, 'transactions-body').text
     assert 'Seller History Test Item' in row_text
     assert 'seller' in row_text.lower()
+
+
+# ---------------------------------------------------------------------------
+# US-43 AC1/AC2: transaction status is displayed clearly on the history page
+# ---------------------------------------------------------------------------
+
+def test_us43_ac1_ac2_status_displayed_clearly(driver):
+    _require_server()
+    _reset_session(driver)
+
+    seller = _register(driver, 'seller')
+    buyer = _register(driver, 'buyer')
+    _completed_transaction(driver, seller, buyer, 'Status Display Test Item')
+
+    _login(driver, buyer)
+    driver.get(f'{BASE_URL}/transactions')
+
+    WebDriverWait(driver, 10).until(
+        EC.visibility_of_element_located((By.ID, 'transactions-wrap'))
+    )
+    row_text = driver.find_element(By.ID, 'transactions-body').text
+    # Rendered (not raw DOM) text reflects the badge's CSS text-transform,
+    # so this confirms the status reads clearly as "COMPLETED" on screen.
+    assert 'COMPLETED' in row_text
 
 
 def test_transaction_history_empty_state(driver):

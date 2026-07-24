@@ -3,9 +3,9 @@
 A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 (textbooks, lab equipment, electronics). Built for IT2112 (26S1), Team 5.
 
-> **Sprint Status:** Sprint 1 and Sprint 2 completed for all epics (Auth, Listings,
-> Offers & Transactions, Reviews & Trust, Admin & Reports). All features integrated
-> into `main` with 292 passing tests and 97% coverage.
+> **Sprint Status:** Sprints 1–4 in progress across all epics (Auth, Listings,
+> Offers & Transactions, Reviews & Trust, Admin & Reports). Latest full-suite
+> run: 719 passing tests, 6 skipped, ~94% coverage.
 
 ---
 
@@ -32,7 +32,7 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── db.py                 DB connection helpers + schema init
 │   ├── auth/                 Auth & Profile epic (US-01/04)
 │   ├── listings/             Listings epic (US-06/07)
-│   ├── offers/               Offers & Transactions epic (US-02/03/12/13/22/23)
+│   ├── offers/               Offers & Transactions epic (US-02/03/12/13/22/23/33/43)
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20/29/30/39/40)
 │   ├── admin/                Admin Management epic (US-08)
 │   ├── reports/              Reports epic (US-05/15/18)
@@ -115,7 +115,7 @@ pytest tests/api               # API tests only
 pylint app --rcfile=setup.cfg  # code quality (must score >= 7.0)
 ```
 
-Coverage target: ≥ 60% of application logic (current: ~97%).
+Coverage target: ≥ 60% of application logic (current: ~94%).
 Test functions are named after wiki test-case IDs for traceability
 (e.g. `test_tc_rev_001_buyer_reviews_seller`).
 
@@ -157,15 +157,23 @@ Test functions are named after wiki test-case IDs for traceability
 | GET | `/api/listings` | public | View all active listings |
 | GET | `/api/listings/<id>` | public | View single listing details |
 
-### Offers & Transactions (US-02, US-03, US-12, US-13, US-22, US-23)
+### Offers & Transactions (US-02, US-03, US-12, US-13, US-22, US-23, US-33, US-43)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/offers` | required | US-02/03 — Submit price or swap offer |
 | GET | `/api/offers/listing/<id>` | required | US-12 — View pending offers (seller only) |
 | PUT | `/api/offers/<id>/accept` | required | US-13 — Accept offer + auto-reject others |
 | PUT | `/api/offers/<id>/reject` | required | US-22 — Reject a single pending offer |
-| GET | `/api/offers/mine` | required | US-22 — View own submitted offers (buyer) |
+| GET | `/api/offers/mine` | required | US-22/US-33 — View own submitted offers (buyer); aliased at `/api/offers/my` |
 | GET | `/api/transactions` | required | US-23 — View own transaction history (buyer or seller) |
+| GET | `/api/transactions/<id>` | required | US-43 — View a single transaction's status (404 if not a participant) |
+
+### Offers & Transactions pages (server-rendered)
+| Method | Route | Auth | Description |
+|--------|-------|------|-------------|
+| GET | `/listings/<id>` | session | Listing detail — hosts the Make Offer modal (US-02/03) and, for the owner, the Manage Offers accept/reject panel (US-12/13/22) |
+| GET | `/offers/mine` | session | US-22/US-33 — My Offers page; aliased at `/my-offers` |
+| GET | `/transactions` | session | US-23/US-43 — Transaction history page, including status per row |
 
 ### Reviews & Trust (US-09, US-10, US-19/US-29, US-20, US-30, US-39, US-40)
 | Method | Endpoint | Auth | Description |

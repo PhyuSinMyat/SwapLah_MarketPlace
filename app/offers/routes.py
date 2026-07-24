@@ -30,7 +30,8 @@ from app.offers.validators import (
     validate_offer_type,
     validate_offer_acceptance,
     validate_offer_rejection,
-    derive_transaction_fields
+    derive_transaction_fields,
+    build_my_offers_response
 )
 
 offers_bp = Blueprint("offers", __name__)
@@ -420,36 +421,49 @@ def reject_offer(offer_id):
 
 
 def _fetch_offers_for_buyer(buyer_id, conn):
-    """Fetch all offers submitted by a buyer, across listings, newest first."""
+    """Fetch all offers submitted by a buyer, across listings, newest first.
+
+    Includes the listing's seller name and (for swap offers) the swapped
+    item's own details, so a buyer can read each offer without a second
+    lookup (US-33 AC2/AC4).
+    """
     return conn.execute("""
         SELECT
             o.id, o.listing_id, o.offer_type, o.price_offer,
             o.swap_listing_id, o.status, o.created_at, o.updated_at,
-            l.title as listing_title
+            l.title as listing_title,
+            u.display_name as seller_name,
+            sl.title as swap_listing_title,
+            sl.condition as swap_listing_condition,
+            sl.category as swap_listing_category
         FROM offers o
         JOIN listings l ON o.listing_id = l.id
+        JOIN users u ON l.seller_id = u.id
+        LEFT JOIN listings sl ON o.swap_listing_id = sl.id
         WHERE o.buyer_id = ?
         ORDER BY o.created_at DESC
     """, (buyer_id,)).fetchall()
 
 
 @offers_bp.route("/api/offers/mine", methods=["GET"])
+@offers_bp.route("/api/offers/my", methods=["GET"])
 @require_auth
 def get_my_offers():
-    """View the current user's own submitted offers (US-22 AC4).
+    """View the current user's own submitted offers (US-22 AC4, US-33).
 
     Lets a buyer see when their offer status has changed to REJECTED
-    (or ACCEPTED/PENDING) without needing listing-owner access.
+    (or ACCEPTED/PENDING) without needing listing-owner access. Always
+    scoped to the caller's own buyer_id — there is no way to pass another
+    user's id to this endpoint, which is how AC7 (no access to another
+    user's submitted offers) is satisfied structurally rather than via an
+    extra ownership check.
     """
     buyer_id = get_current_user_id()
     conn = get_db()
 
     offers = _fetch_offers_for_buyer(buyer_id, conn)
 
-    return jsonify({
-        "total_offers": len(offers),
-        "offers": [dict(offer) for offer in offers]
-    }), 200
+    return jsonify(build_my_offers_response([dict(offer) for offer in offers])), 200
 
 
 def _fetch_transactions_for_user(user_id, conn):
@@ -474,6 +488,46 @@ def _fetch_transactions_for_user(user_id, conn):
         WHERE t.buyer_id = ? OR t.seller_id = ?
         ORDER BY t.transaction_date DESC
     """, (user_id, user_id)).fetchall()
+
+
+def _fetch_transaction_by_id(transaction_id, conn):
+    """Fetch a single transaction by id, same shape as the history list."""
+    return conn.execute("""
+        SELECT
+            t.id, t.offer_id as accepted_offer_id, t.listing_id,
+            l.title as listing_title,
+            t.swap_listing_id, sl.title as swap_listing_title,
+            t.transaction_type, t.amount, t.status, t.transaction_date,
+            t.buyer_id, ub.display_name as buyer_name,
+            t.seller_id, us.display_name as seller_name
+        FROM transactions t
+        JOIN listings l ON t.listing_id = l.id
+        JOIN users ub ON t.buyer_id = ub.id
+        JOIN users us ON t.seller_id = us.id
+        LEFT JOIN listings sl ON t.swap_listing_id = sl.id
+        WHERE t.id = ?
+    """, (transaction_id,)).fetchone()
+
+
+@offers_bp.route("/api/transactions/<int:transaction_id>", methods=["GET"])
+@require_auth
+def get_transaction_detail(transaction_id):
+    """View a single transaction's status (US-43).
+
+    Only the buyer or seller in the transaction may view it — everyone
+    else gets 404 (transaction doesn't exist, from their point of view)
+    to avoid confirming a transaction id exists at all to a non-participant.
+    """
+    current_user_id = get_current_user_id()
+    conn = get_db()
+
+    row = _fetch_transaction_by_id(transaction_id, conn)
+    if not row or current_user_id not in (row["buyer_id"], row["seller_id"]):
+        return jsonify({"error": "Transaction not found"}), 404
+
+    txn = dict(row)
+    txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+    return jsonify(txn), 200
 
 
 @offers_bp.route("/api/transactions", methods=["GET"])
@@ -506,8 +560,9 @@ def get_transaction_history():
 # ---------------------------------------------------------------------------
 
 @offers_bp.route("/offers/mine", methods=["GET"])
+@offers_bp.route("/my-offers", methods=["GET"])
 def my_offers_page():
-    """US-22 AC4: page listing the buyer's own submitted offers.
+    """US-22 AC4 / US-33: page listing the buyer's own submitted offers.
 
     Loads client-side from GET /api/offers/mine so a buyer can see a
     rejected offer's status without needing listing-owner access.

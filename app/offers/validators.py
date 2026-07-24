@@ -162,3 +162,56 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     if offer_type == "price":
         return "sale", price_offer, None
     return "swap", None, swap_listing_id
+
+
+def build_my_offers_response(offers):
+    """Shape a buyer's submitted-offers list into the API response (US-33).
+
+    Pure function — takes plain dicts (already fetched from the DB) so it's
+    unit-testable without a database or Flask app context.
+
+    Args:
+        offers: list of offer dicts, already sorted newest-first
+
+    Returns:
+        dict: {"total_offers": int, "offers": list, "message": str} —
+            "message" (AC8's exact empty-state copy) is only present when
+            the buyer has never submitted an offer.
+    """
+    if not offers:
+        return {
+            "total_offers": 0,
+            "message": "You have not submitted any offers yet.",
+            "offers": []
+        }
+    return {
+        "total_offers": len(offers),
+        "offers": offers
+    }
+
+
+# US-43: the only statuses a transaction can ever hold. Transactions in this
+# app are created already-finalised at offer-acceptance time (there is no
+# separate "place an order" step), so 'completed' is the only value any
+# real code path currently writes — 'pending'/'cancelled' are reserved for
+# a possible future dispute/cancellation flow but validated here now so the
+# status model itself doesn't drift once such a flow exists.
+VALID_TRANSACTION_STATUSES = frozenset({'pending', 'completed', 'cancelled'})
+
+
+def validate_transaction_status(status):
+    """Validate a transaction status against the allowed model (US-43 AC8).
+
+    Case-insensitive: 'COMPLETED', 'Completed', and 'completed' are all
+    treated as the same valid value, matching how app/reviews/routes.py's
+    REVIEWABLE_STATUSES check already normalises this same column.
+
+    Args:
+        status: the status value to validate
+
+    Returns:
+        tuple: (is_valid: bool, error_message: str or None)
+    """
+    if not status or str(status).lower() not in VALID_TRANSACTION_STATUSES:
+        return False, f"Invalid transaction status: {status!r}"
+    return True, None
