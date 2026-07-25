@@ -35,19 +35,17 @@ from .utils import (
     calculate_average_rating,
     calculate_rating_breakdown,
     parse_review_filters,
-    validate_rating,
     enforce_review_authorisation,
     check_duplicate_review,
     validate_response_text,
     validate_review_report,
     REVIEW_REPORT_REASONS,
+    evaluate_transaction_reviewability,
+    validate_submit_review_body,
+    build_review_list,
+    evaluate_response_authorisation,
+    evaluate_report_authorisation,
 )
-
-# A review is only allowed once a deal is finalised. The offers epic writes
-# transactions.status='completed'; the reviews test plan calls it 'ACCEPTED'.
-# Accept both (case-insensitive) so reviews work end-to-end against the real
-# offers flow while keeping the wiki/test contract valid.
-REVIEWABLE_STATUSES = frozenset({'completed', 'accepted'})
 
 
 # ---------------------------------------------------------------------------
@@ -134,24 +132,6 @@ def _rating_summary(db, seller_id):
 # US-09 + US-20  GET /api/users/<seller_id>/reviews
 # ---------------------------------------------------------------------------
 
-def _build_review_list(rows):
-    # 'response' (US-39) is additive: None until the seller responds, then
-    # {'text', 'date'} — existing consumers of the US-09 JSON are unaffected.
-    return [
-        {
-            'reviewer_name': row['reviewer_name'],
-            'rating': row['rating'],
-            'date': row['created_at'],
-            'comment': row['comment'] if row['comment'] else 'No comment.',
-            'response': (
-                {'text': row['response_text'], 'date': row['response_date']}
-                if row['response_text'] is not None else None
-            ),
-        }
-        for row in rows
-    ]
-
-
 @reviews_bp.route('/api/users/<int:seller_id>/reviews', methods=['GET'])
 def get_seller_reviews(seller_id):
     """US-09/AC6 + US-20: authenticated users view a seller's reviews."""
@@ -176,7 +156,7 @@ def get_seller_reviews(seller_id):
         'average_rating': average,
         'review_count': total,
         'rating_breakdown': breakdown,
-        'reviews': _build_review_list(rows),
+        'reviews': build_review_list(rows),
     }), 200
 
 
@@ -229,32 +209,6 @@ def seller_profile(seller_id):
 # US-19  POST /api/reviews
 # ---------------------------------------------------------------------------
 
-def _validate_comment(comment):
-    """Error string for an invalid optional comment, else None.
-
-    The 500-char cap came from the security epic's max-length sweep; kept in
-    this helper so _validate_submit_body stays within the return-count lint.
-    """
-    if comment is not None and not isinstance(comment, str):
-        return 'comment must be a string'
-    if isinstance(comment, str) and len(comment) > 500:
-        return 'comment must not exceed 500 characters'
-    return None
-
-
-def _validate_submit_body(data):
-    """Validate POST body for submit_review. Returns error string or None."""
-    if not data:
-        return 'Request body must be JSON'
-    if 'transaction_id' not in data:
-        return 'transaction_id is required'
-    if 'rating' not in data:
-        return 'rating is required'
-    if not validate_rating(data['rating']):
-        return 'rating must be an integer between 1 and 5'
-    return _validate_comment(data.get('comment'))
-
-
 def _get_transaction(db, transaction_id):
     return db.execute(
         'SELECT id, buyer_id, seller_id, status FROM transactions WHERE id = ?',
@@ -263,12 +217,19 @@ def _get_transaction(db, transaction_id):
 
 
 def _authorise_review(db, transaction_id, reviewer_id):
-    """Validate transaction access for US-19. Returns (reviewee_id, error_tuple_or_None)."""
+    """Validate transaction access for US-19. Returns (reviewee_id, error_tuple_or_None).
+
+    The two checks needing only the fetched row (exists? completed?) are the
+    pure evaluate_transaction_reviewability(); participant authorisation and
+    duplicate detection stay here since the latter needs a DB call, and this
+    order keeps that call from ever running needlessly.
+    """
     transaction = _get_transaction(db, transaction_id)
-    if not transaction:
-        return None, (jsonify({'error': 'Transaction not found'}), 404)
-    if str(transaction['status']).lower() not in REVIEWABLE_STATUSES:
-        return None, (jsonify({'error': 'Transaction is not completed'}), 400)
+    error = evaluate_transaction_reviewability(transaction)
+    if error:
+        message, status_code = error
+        return None, (jsonify({'error': message}), status_code)
+
     reviewee_id = enforce_review_authorisation(transaction, reviewer_id)
     if reviewee_id is None:
         return None, (jsonify({'error': 'You are not a participant in this transaction'}), 403)
@@ -287,7 +248,7 @@ def submit_review():
     reviewer_id = _current_user_id()
     data = request.get_json(silent=True)
 
-    err = _validate_submit_body(data)
+    err = validate_submit_review_body(data)
     if err:
         return jsonify({'error': err}), 400
 
@@ -371,10 +332,10 @@ def submit_review_response(review_id):
     review = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, reviewee_id FROM reviews WHERE id = ?', (review_id,)
     ).fetchone()
-    if not review:
-        return jsonify({'error': 'Review not found'}), 404
-    if review['reviewee_id'] != _current_user_id():
-        return jsonify({'error': 'Only the reviewed seller may respond'}), 403
+    error = evaluate_response_authorisation(review, _current_user_id())
+    if error:
+        message, status_code = error
+        return jsonify({'error': message}), status_code
 
     data = request.get_json(silent=True) or {}
     err = validate_response_text(data.get('response_text'))
@@ -465,10 +426,10 @@ def report_review(review_id):
     review = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, reviewer_id FROM reviews WHERE id = ?', (review_id,)
     ).fetchone()
-    if not review:
-        return jsonify({'error': 'Review not found'}), 404
-    if review['reviewer_id'] == _current_user_id():
-        return jsonify({'error': 'You cannot report your own review'}), 403
+    error = evaluate_report_authorisation(review, _current_user_id())
+    if error:
+        message, status_code = error
+        return jsonify({'error': message}), status_code
 
     data = request.get_json(silent=True) or {}
     err = validate_review_report(data.get('reason'), data.get('description'))
