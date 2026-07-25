@@ -105,7 +105,7 @@ def test_ac3_restored_listing_reappears_in_browse(client, app):
     login_session(client, ADMIN_ID)
     client.post(f'/api/admin/listings/{LISTING_ID}/restore')
 
-    resp = client.get('/api/listings')  # public, active-only
+    resp = client.get('/api/listings')  # active-only
     assert resp.status_code == 200
     titles = [item['title'] for item in resp.get_json()]
     assert 'Back In Stock' in titles
