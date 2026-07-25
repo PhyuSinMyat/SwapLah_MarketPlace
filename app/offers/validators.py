@@ -164,6 +164,42 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     return "swap", None, swap_listing_id
 
 
+def build_listing_offers_response(listing_id, listing_title, status_filter, offers):
+    """Shape a listing's offers list into the API response (US-12 AC1/AC4).
+
+    Pure function — same reasoning as build_my_offers_response(): a plain
+    list of dicts in, a plain envelope dict out, no Flask/DB dependency.
+
+    Args:
+        listing_id: the listing's id, echoed back in the response
+        listing_title: the listing's title, echoed back in the response
+        status_filter: the status filter applied, echoed back
+        offers: list of offer dicts, already fetched and sorted newest-first
+
+    Returns:
+        dict: {"listing_id", "listing_title", "status_filter",
+            "total_offers", "offers", "message"} — "message" (AC4's exact
+            empty-state copy) is only present when no offers match the
+            filter.
+    """
+    if not offers:
+        return {
+            "listing_id": listing_id,
+            "listing_title": listing_title,
+            "status_filter": status_filter,
+            "total_offers": 0,
+            "message": "No pending offers yet.",
+            "offers": []
+        }
+    return {
+        "listing_id": listing_id,
+        "listing_title": listing_title,
+        "status_filter": status_filter,
+        "total_offers": len(offers),
+        "offers": offers
+    }
+
+
 def build_my_offers_response(offers):
     """Shape a buyer's submitted-offers list into the API response (US-33).
 
@@ -257,3 +293,42 @@ def describe_transaction_type(transaction_type):
         str: "Price Offer" or "Swap Offer"
     """
     return "Price Offer" if transaction_type == "sale" else "Swap Offer"
+
+
+def tag_transaction_role(buyer_id, current_user_id):
+    """Tag the viewer's role in a transaction (US-23 AC3/AC4, US-42 AC2).
+
+    Pure function — this one-line decision was previously duplicated
+    inline in both get_transaction_detail() and get_transaction_history()
+    in routes.py; extracted here so it's unit-tested once instead of
+    duplicated and untested.
+
+    Args:
+        buyer_id: the transaction's buyer_id column
+        current_user_id: the id of the user viewing the transaction
+
+    Returns:
+        str: "buyer" or "seller"
+    """
+    return "buyer" if buyer_id == current_user_id else "seller"
+
+
+def build_transaction_detail_response(txn, current_user_id):
+    """Shape a single transaction row into the detail-view response (US-42).
+
+    Pure function — a plain transaction dict in (already fetched from the
+    DB via _fetch_transaction_by_id) plus the viewer's user id, and a
+    fully shaped response dict out: tags the caller's role and adds the
+    human-readable transaction_type_label.
+
+    Args:
+        txn: transaction dict with at least buyer_id/transaction_type
+        current_user_id: the id of the user viewing this transaction
+
+    Returns:
+        dict: txn with "role" and "transaction_type_label" added
+    """
+    shaped = dict(txn)
+    shaped["role"] = tag_transaction_role(shaped["buyer_id"], current_user_id)
+    shaped["transaction_type_label"] = describe_transaction_type(shaped["transaction_type"])
+    return shaped

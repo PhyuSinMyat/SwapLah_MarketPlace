@@ -33,9 +33,11 @@ from app.offers.validators import (
     validate_offer_acceptance,
     validate_offer_rejection,
     derive_transaction_fields,
+    build_listing_offers_response,
     build_my_offers_response,
     build_transaction_history_response,
-    describe_transaction_type
+    build_transaction_detail_response,
+    tag_transaction_role
 )
 
 offers_bp = Blueprint("offers", __name__)
@@ -262,25 +264,11 @@ def get_listing_offers(listing_id):
     # AC6 & AC2: Fetch offers with all details, sorted by newest first
     offers = _fetch_offers_for_listing(listing_id, status_filter, conn)
 
-    # AC4: Empty state message
-    if not offers:
-        return jsonify({
-            "listing_id": listing_id,
-            "listing_title": listing["title"],
-            "status_filter": status_filter,
-            "total_offers": 0,
-            "message": "No pending offers yet.",
-            "offers": []
-        }), 200
-
-    # AC1: Return offers with all details
-    return jsonify({
-        "listing_id": listing_id,
-        "listing_title": listing["title"],
-        "status_filter": status_filter,
-        "total_offers": len(offers),
-        "offers": [dict(offer) for offer in offers]
-    }), 200
+    # AC1 & AC4: Return offers with all details, or the empty-state message
+    return jsonify(build_listing_offers_response(
+        listing_id, listing["title"], status_filter,
+        [dict(offer) for offer in offers]
+    )), 200
 
 
 def _get_offer_with_listing(offer_id, conn):
@@ -543,10 +531,7 @@ def get_transaction_detail(transaction_id):
     if not row or current_user_id not in (row["buyer_id"], row["seller_id"]):
         return jsonify({"error": "Transaction not found"}), 404
 
-    txn = dict(row)
-    txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
-    txn["transaction_type_label"] = describe_transaction_type(row["transaction_type"])
-    return jsonify(txn), 200
+    return jsonify(build_transaction_detail_response(dict(row), current_user_id)), 200
 
 
 @offers_bp.route("/api/transactions", methods=["GET"])
@@ -568,7 +553,7 @@ def get_transaction_history():
     transactions = []
     for row in rows:
         txn = dict(row)
-        txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+        txn["role"] = tag_transaction_role(row["buyer_id"], current_user_id)
         transactions.append(txn)
 
     return jsonify(build_transaction_history_response(transactions)), 200
