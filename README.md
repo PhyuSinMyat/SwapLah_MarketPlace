@@ -13,6 +13,51 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 
 ---
 
+## Team — IT2112 (26S1), Team 5
+
+| Name | Student ID | Primary epic |
+|------|------------|--------------|
+| Bhargavi Venkatesh | 253024C | Auth & Profile (US-01/04/11/14/21/24/31/34/41/44) |
+| Abdul Malik Shafiya Sulthana | 241369C | Listings (US-06/07/16/17/26/27/36/37/46/47) |
+| Phyu Sin Myat | 253441E | Offers & Transactions (US-02/03/12/13/22/23/32/33/42/43); CI/CD pipeline  |
+| Anson Lee Kuan Ching | 241368J | Reviews & Trust (US-09/10/19/20/29/30/39/40/49/50); CI/CD pipeline |
+| Darian Oh Kai Jie | 241018J | Admin Management (US-05/08/15/18/25/28/35/38/45/48) |
+
+Each member's AI usage is logged
+individually in `AI/<student-id>_AI_LOG.md` (see [DEFINITION_OF_DONE.md](DEFINITION_OF_DONE.md) §6).
+
+---
+
+## Features / User Stories
+
+What a user can actually do, grouped by epic (see [API endpoints](#api-endpoints)
+below for the full endpoint-level mapping to user stories):
+
+- **Auth & Profile** — register and log in as an NYP student; log out and end
+  the session; view your own profile or another user's (own edits only); a
+  parallel JWT-based flow backs the profile-update API.
+- **Listings** — create a listing to sell or swap an item; edit your own
+  listing; browse and view every active listing on the platform.
+- **Offers & Transactions** — make a price or swap offer on someone else's
+  listing; as the seller, view all pending offers on your listing and accept
+  one (auto-rejecting the rest) or reject a single offer; as a buyer, track
+  every offer you've made; both sides can view their transaction history and
+  drill into a single transaction's status.
+- **Reviews & Trust** — leave a review once a transaction is completed
+  (accepted); see a seller's average rating, review count, and rating
+  breakdown on their profile; sellers get one public response per review;
+  users see which of their completed transactions are still awaiting a
+  review from them; either side can report an inappropriate review.
+- **Reports** — report an inappropriate listing; view the reports you've
+  submitted and their outcome.
+- **Admin Management** — suspend or reinstate a user; search/filter the user
+  list by name, email, student ID, status, or role; view a platform-stats
+  dashboard and an audit log of every admin action taken; oversee every
+  listing including soft-deleted ones, and restore a removed listing; one
+  screen moderates both reported listings and reported reviews together.
+
+---
+
 ## Tech stack
 
 | Layer | Choice |
@@ -35,7 +80,7 @@ A web-based marketplace where NYP students buy, sell, and swap pre-owned items
 │   ├── core.py               Shared routes — GET /api/health
 │   ├── db.py                 DB connection helpers + schema init
 │   ├── auth/                 Auth & Profile epic (US-01/04)
-│   ├── listings/             Listings epic (US-06/07)
+│   ├── listings/             Listings epic (US-06/07/16/17/26/27/36/37/46/47)
 │   ├── offers/               Offers & Transactions epic (US-02/03/12/13/22/23/32/33/42/43)
 │   ├── reviews/              Reviews & Trust epic (US-09/10/19/20/29/30/39/40/49/50)
 │   ├── admin/                Admin Management epic (US-08/25/28/35/36/38/45/48)
@@ -115,6 +160,36 @@ add new rows to `seed_dev.py` and commit that — never commit the `.db` file.
 
 ---
 
+## Configuration
+
+All variables are read in `app/__init__.py` (or, where noted, closer to
+where they're used) with a safe default, so the app runs even with a bare
+`.env`; set real values before deploying anywhere but a local machine. Full
+list with placeholder values in [`.env.example`](.env.example):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SECRET_KEY` | random per-process | Flask session-signing key. Must be a fixed value shared across restarts in any real deployment — a random default invalidates every session on restart |
+| `DATABASE` | `swaplah.db` | Path to the SQLite file |
+| `JWT_SECRET_KEY` | random per-process | HMAC secret for the JWT auth flow (US-31/34); same restart caveat as `SECRET_KEY` |
+| `JWT_EXP_SECONDS` | `3600` | JWT token lifetime, in seconds |
+| `INACTIVITY_TIMEOUT_SECONDS` | `1800` | Auto-logout after this many seconds of inactivity |
+| `SESSION_PERMANENT_SECONDS` | `1800` | Session cookie lifetime, in seconds |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` in production so the session cookie is HTTPS-only |
+| `UPLOAD_FOLDER` | `uploads` | Directory listing images are saved to |
+| `MAX_CONTENT_LENGTH` | `5242880` (5 MB) | Max upload size, in bytes |
+| `FLASK_DEBUG` | `false` | Flask debug/reloader mode — must stay `false` outside local dev (OWASP A02:2025) |
+| `RATE_LIMIT_MAX_REQUESTS` | `5` | Max requests allowed per rate-limit window (e.g. login attempts) |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window, in seconds |
+| `RATE_LIMIT_DISABLED` | `false` | Set `true` only to disable rate limiting for automated tests (`app/rate_limit.py`) — never in a real deployment |
+
+`ui-test` in CI sets its own `SECRET_KEY` (via the separate
+`CI_UI_TEST_SECRET_KEY` GitLab variable — see [CI/CD pipeline](#cicd-pipeline)),
+`DATABASE=ui_test.db`, and `RATE_LIMIT_DISABLED=true` so Selenium can log in
+repeatedly without tripping the rate limiter.
+
+---
+
 ## Testing
 
 ```bash
@@ -168,13 +243,23 @@ diagnosed without a display.
 | GET | `/dashboard` | session | Post-login landing page; hosts the Logout button |
 | GET | `/account` | session | View/update own profile (US-04 view + US-21 update) |
 
-### Listings (US-06, US-07)
+### Listings (US-06, US-07, US-16, US-17, US-26, US-27, US-36, US-37, US-46, US-47)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/api/listings` | required | US-06 — Create a new listing |
-| PUT | `/api/listings/<id>` | required | US-07 — Edit own listing |
-| GET | `/api/listings` | public | View all active listings |
-| GET | `/api/listings/<id>` | public | View single listing details |
+| PUT | `/api/listings/<id>` | required | US-07 — Edit own listing (owner only) |
+| DELETE | `/api/listings/<id>` | required | US-26 — Soft-delete own listing (owner only) |
+| GET | `/api/listings` | required | US-16/17/27/37/47 — Browse active listings; `?search=` (title+description), `?category=`, `?condition=`, `?sort=` (`price_asc`/`price_desc`/`date_asc`/`date_desc`, default newest-first), `?page=`/`?limit=` (default 10/page) |
+| GET | `/api/listings/<id>` | required | US-46 — Single listing detail incl. seller's display name, email, contact number |
+
+### Listings pages (server-rendered)
+| Method | Route | Auth | Description |
+|--------|-------|------|-------------|
+| GET | `/listings` | session | US-16/17/26/27 — Marketplace browse page (search/filter/sort client-side against the API above) |
+| GET | `/listings/new` | session | US-06 — Create-listing form |
+| GET | `/listings/<id>/edit` | session | US-07 — Edit-listing form (403 if not owner) |
+| GET | `/listings/<id>` | session | US-46 — Listing detail page; also hosts the Make Offer modal (US-02/03) and, for the owner, the Manage Offers accept/reject panel (US-12/13/22) |
+| GET | `/uploads/<filename>` | public | Serves an uploaded listing image |
 
 ### Offers & Transactions (US-02, US-03, US-12, US-13, US-22, US-23, US-32, US-33, US-42, US-43)
 | Method | Endpoint | Auth | Description |
@@ -190,7 +275,6 @@ diagnosed without a display.
 ### Offers & Transactions pages (server-rendered)
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
-| GET | `/listings/<id>` | session | Listing detail — hosts the Make Offer modal (US-02/03) and, for the owner, the Manage Offers accept/reject panel (US-12/13/22) |
 | GET | `/offers/mine` | session | US-22/US-33 — My Offers page; aliased at `/my-offers` |
 | GET | `/transactions` | session | US-23/US-32 — Transaction history page, including status per row |
 | GET | `/transactions/<id>` | session | US-42/US-43 — Single transaction detail page (404 if not a participant) |
