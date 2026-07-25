@@ -37,6 +37,11 @@ from .validators import (
     DEFAULT_SORT,
     VALID_CATEGORIES,
     VALID_CONDITIONS,
+    clean_value,
+    build_listing_payload,
+    build_detail_payload,
+    resolve_pagination,
+    build_listing_update_params,
 )
 
 ALLOWED_IMAGE_EXTENSIONS = frozenset({'.gif', '.jpeg', '.jpg', '.png', '.webp'})
@@ -90,43 +95,6 @@ def _extract_payload():
         return data, image_ref
     data = request.get_json(silent=True) or {}
     return dict(data), data.get('image')
-
-
-def _clean(value):
-    """Trim surrounding whitespace from string values; pass others through."""
-    return value.strip() if isinstance(value, str) else value
-
-
-def _build_listing_payload(row):
-    """Convert a listings row into the public API response shape."""
-    return {
-        'id': row['id'],
-        'seller_id': row['seller_id'],
-        'title': row['title'],
-        'description': row['description'],
-        'price': row['price'],
-        'price_type': row['price_type'],
-        'category': row['category'],
-        'condition': row['condition'],
-        'image': row['image'],
-        'created_at': row['created_at'],
-        'updated_at': row['updated_at'],
-    }
-
-
-def _build_detail_payload(row):
-    """US-46: list payload plus the seller's public contact details.
-
-    The row is expected to carry the joined users columns (display_name, email,
-    contact_number) alongside the listing columns.
-    """
-    payload = _build_listing_payload(row)
-    payload['seller'] = {
-        'display_name': row['display_name'],
-        'email': row['email'],
-        'contact_number': row['contact_number'],
-    }
-    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +174,7 @@ def edit_page(listing_id):
 
     return render_template(
         'listings/edit.html',
-        listing=_build_listing_payload(row),
+        listing=build_listing_payload(row),
         categories=VALID_CATEGORIES,
         conditions=VALID_CONDITIONS,
         protected=True,
@@ -271,34 +239,13 @@ def _build_list_query(category, condition, search_term, sort):
     }
 
 
-# Default listings shown per page when pagination is requested (US-47/AC2).
-DEFAULT_PAGE_SIZE = 10
-
-
-def _positive_int(value, default):
-    """Parse *value* to an int >= 1, falling back to *default* otherwise."""
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return parsed if parsed >= 1 else default
-
-
 def _requested_pagination():
     """Return (page, limit) if the caller asked to paginate, else (None, None).
 
-    Pagination is opt-in: only a request carrying ?page= or ?limit= gets the
-    paged envelope (US-47). Without either param the endpoint returns the full
-    array, preserving the US-16/17/27/37 contract the existing tests rely on.
+    Thin Flask-arg-reading wrapper; the actual opt-in/parsing rule is the
+    pure resolve_pagination() in validators.py.
     """
-    page_arg = request.args.get('page')
-    limit_arg = request.args.get('limit')
-    if page_arg is None and limit_arg is None:
-        return None, None
-    return (
-        _positive_int(page_arg, default=1),
-        _positive_int(limit_arg, default=DEFAULT_PAGE_SIZE),
-    )
+    return resolve_pagination(request.args.get('page'), request.args.get('limit'))
 
 
 @listings_bp.route('/api/listings', methods=['GET'])
@@ -336,7 +283,7 @@ def list_listings():
         # LISTINGS_SELECT_QUERY, built only from named bind params (:category/
         # :condition/:search), never from interpolated user input.
         rows = db.execute(query, params).fetchall()  # nosemgrep
-        return jsonify([_build_listing_payload(row) for row in rows]), 200
+        return jsonify([build_listing_payload(row) for row in rows]), 200
 
     # Count the full filtered set, then fetch just the requested window. The
     # count wraps the same filtered query so the two can never drift apart.
@@ -352,7 +299,7 @@ def list_listings():
         {**params, 'limit': limit, 'offset': offset},
     ).fetchall()
     return jsonify({
-        'listings': [_build_listing_payload(row) for row in rows],
+        'listings': [build_listing_payload(row) for row in rows],
         'total': total,
         'page': page,
         'pages': pages,
@@ -387,7 +334,7 @@ def get_listing(listing_id):
     if not row or row['is_deleted'] or row['status'] != 'active':
         return jsonify({'message': 'Listing not found'}), 404
 
-    return jsonify(_build_detail_payload(row)), 200
+    return jsonify(build_detail_payload(row)), 200
 
 
 # ---------------------------------------------------------------------------
@@ -415,13 +362,13 @@ def create_listing():
         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         (
             _current_user_id(),
-            _clean(data['title']),
-            _clean(data['description']),
+            clean_value(data['title']),
+            clean_value(data['description']),
             price,
             price_type,
-            _clean(data['category']),
-            _clean(data['condition']),
-            _clean(image_ref),
+            clean_value(data['category']),
+            clean_value(data['condition']),
+            clean_value(image_ref),
         ),
     )
     db.commit()
@@ -437,14 +384,10 @@ def _apply_updates(db, listing_id, data):
 
     Column names come exclusively from fixed whitelists, never from user input,
     so building the SET clause this way stays injection-safe; all values remain
-    parameterized. price and price_type are resolved together (a Free/Swap Only
-    listing stores price 0) whenever either is supplied.
+    parameterized. The params themselves (which fields changed, resolved
+    price/price_type) are derived by the pure build_listing_update_params()
+    in validators.py.
     """
-    price_changed = 'price' in data or 'price_type' in data
-    price = price_type = None
-    if price_changed:
-        price, price_type, _ = resolve_price(data)
-
     db.execute(
         'UPDATE listings SET '
         'title = COALESCE(:title, title), '
@@ -455,16 +398,7 @@ def _apply_updates(db, listing_id, data):
         'price_type = CASE WHEN :price_changed = 1 THEN :price_type ELSE price_type END, '
         'updated_at = CURRENT_TIMESTAMP '
         'WHERE id = :listing_id',
-        {
-            'title': _clean(data['title']) if 'title' in data else None,
-            'description': _clean(data['description']) if 'description' in data else None,
-            'category': _clean(data['category']) if 'category' in data else None,
-            'condition': _clean(data['condition']) if 'condition' in data else None,
-            'price': price,
-            'price_type': price_type,
-            'price_changed': 1 if price_changed else 0,
-            'listing_id': listing_id,
-        },
+        build_listing_update_params(listing_id, data),
     )
 
 

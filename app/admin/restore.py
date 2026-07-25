@@ -24,12 +24,13 @@ from .utils import (
     record_admin_action,
     ACTION_RESTORE_LISTING,
     TARGET_TYPE_LISTING,
+    check_restorable,
+    build_removed_listings_payload,
 )
 
-# US-28 AC4/AC5/AC6: exact user-facing strings (asserted verbatim by the tests).
+# US-28 AC4/AC5: exact user-facing strings (asserted verbatim by the tests).
 LISTING_NOT_FOUND = 'Listing not found.'
 LISTING_ALREADY_ACTIVE = 'Listing is already active.'
-NO_REMOVED_LISTINGS = 'No removed listings.'
 
 REMOVED_LISTINGS_QUERY = (
     'SELECT l.id, l.title, l.description, l.price, l.price_type, l.category, '
@@ -69,9 +70,7 @@ def removed_listings():
     removed (AC6).
     """
     rows = get_db().execute(REMOVED_LISTINGS_QUERY).fetchall()
-    payload = {'removed_listings': [_serialize_removed(r) for r in rows]}
-    if not rows:
-        payload['message'] = NO_REMOVED_LISTINGS
+    payload = build_removed_listings_payload([_serialize_removed(r) for r in rows])
     return jsonify(payload), 200
 
 
@@ -92,9 +91,10 @@ def restore_listing(listing_id):
         'SELECT id, title, is_deleted FROM listings WHERE id = ?', (listing_id,)
     ).fetchone()
 
-    if listing is None:
+    result = check_restorable(listing)
+    if result == 'not_found':
         return jsonify({'error': LISTING_NOT_FOUND}), 404
-    if not listing['is_deleted']:
+    if result == 'already_active':
         return jsonify({'error': LISTING_ALREADY_ACTIVE}), 409
 
     db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string

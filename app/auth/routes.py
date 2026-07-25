@@ -11,7 +11,6 @@ US-24  POST /api/auth/logout     — same route; also enforces 30-min inactivity
 US-21  PUT  /api/users/profile   — update own display/contact details (JWT)
 US-21  PUT  /api/users/<user_id> — same, explicit id (403 if not the caller)
 """
-import re
 import bcrypt
 from flask import request, jsonify, session, g, render_template, redirect, current_app
 
@@ -21,35 +20,18 @@ from . import auth_bp
 from .jwt_utils import (
     generate_access_token, blacklist_token, require_jwt, start_session, end_session,
 )
-
-_NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
+from .validators import (
+    NYP_EMAIL_RE,
+    validate_registration,
+    reject_immutable_fields,
+    profile_validation_errors,
+    validate_profile_update,
+)
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _validate_register(data):
-    """Return (error_message, http_status) or (None, None) if valid."""
-    required = [
-        'student_id', 'first_name', 'last_name',
-        'display_name', 'email', 'contact_number', 'password',
-    ]
-    for field in required:
-        if not str(data.get(field, '')).strip():
-            return f'{field} is required', 400
-
-    if not _NYP_EMAIL_RE.match(data['email'].strip()):
-        return 'Only NYP email addresses (@mymail.nyp.edu.sg) are accepted.', 400
-
-    if len(data['password']) < 8:
-        return 'Password must be at least 8 characters.', 400
-
-    if len(re.sub(r'\D', '', data['contact_number'])) < 8:
-        return 'Contact Number must be at least 8 digits.', 400
-
-    return None, None
-
 
 def _check_existing_user(db, email, student_id):
     """Check if email or student_id already exists. Return error or None."""
@@ -93,7 +75,7 @@ def register():
 
     data = request.get_json(silent=True) or {}
 
-    error, status = _validate_register(data)
+    error, status = validate_registration(data)
     if error:
         return jsonify({'error': error}), status
 
@@ -197,7 +179,7 @@ def jwt_login():
         return jsonify({'message': 'Password is required.'}), 400
     password = str(raw_password)
 
-    if not _NYP_EMAIL_RE.match(email):
+    if not NYP_EMAIL_RE.match(email):
         return jsonify({'message': 'Only NYP email addresses are allowed.'}), 400
 
     db = get_db()
@@ -245,59 +227,6 @@ def jwt_logout():
 # US-21: Update own profile (JWT)
 # ---------------------------------------------------------------------------
 
-_IMMUTABLE_IDENTITY_FIELDS = ('email', 'student_id')
-_OTHER_IMMUTABLE_FIELDS = ('user_id', 'role', 'created_at', 'password', 'password_hash')
-_CONTACT_NUMBER_RE = re.compile(r'^[89]\d{7}$')
-
-
-def _reject_immutable_fields(data):
-    """Return a 403 error message if *data* tries to touch an identity field."""
-    if any(field in data for field in _IMMUTABLE_IDENTITY_FIELDS):
-        return 'Email and Student ID cannot be modified.'
-    for field in _OTHER_IMMUTABLE_FIELDS:
-        if field in data:
-            return f'{field} cannot be modified.'
-    return None
-
-
-def _validate_profile_update(data):
-    """Return (error_message, http_status) or (None, None) if valid."""
-    errors = _profile_validation_errors(data)
-    if errors:
-        return next(iter(errors.values())), 400
-    return None, None
-
-
-def _profile_validation_errors(data, require_all_fields=False):
-    """Return field-specific validation errors for editable profile data."""
-    if not isinstance(data, dict):
-        return {'body': 'Request body must be a JSON object.'}
-
-    errors = {}
-    required_fields = ('first_name', 'last_name', 'display_name', 'contact_number')
-    labels = {
-        'first_name': 'First Name',
-        'last_name': 'Last Name',
-        'display_name': 'Display Name',
-        'contact_number': 'Contact Number',
-    }
-    for field in required_fields:
-        is_required = require_all_fields or field in ('display_name', 'contact_number')
-        if is_required and field not in data:
-            errors[field] = f'{labels[field]} is required.'
-        elif field in data and not str(data[field]).strip():
-            errors[field] = f'{labels[field]} is required.'
-
-    display_name = str(data.get('display_name', '')).strip()
-    if display_name and len(display_name) > 50:
-        errors['display_name'] = 'Display Name must not exceed 50 characters.'
-
-    contact_number = str(data.get('contact_number', '')).strip()
-    if contact_number and not _CONTACT_NUMBER_RE.match(contact_number):
-        errors['contact_number'] = 'Invalid contact number.'
-    return errors
-
-
 def _apply_profile_update(db, user_id, data):
     """Update the editable columns present in *data* for *user_id*."""
     db.execute(
@@ -331,11 +260,11 @@ def update_session_profile(user_id=None):
         return jsonify({'error': 'You are not authorised to update this profile.'}), 403
 
     data = request.get_json(silent=True)
-    immutable_error = _reject_immutable_fields(data or {})
+    immutable_error = reject_immutable_fields(data or {})
     if immutable_error:
         return jsonify({'error': immutable_error}), 403
 
-    errors = _profile_validation_errors(data, require_all_fields=True)
+    errors = profile_validation_errors(data, require_all_fields=True)
     if errors:
         return jsonify({'error': 'Profile validation failed.', 'errors': errors}), 400
 
@@ -361,11 +290,11 @@ def update_profile(user_id=None):
 
     data = request.get_json(silent=True) or {}
 
-    immutable_error = _reject_immutable_fields(data)
+    immutable_error = reject_immutable_fields(data)
     if immutable_error:
         return jsonify({'message': immutable_error}), 403
 
-    error, status = _validate_profile_update(data)
+    error, status = validate_profile_update(data)
     if error:
         return jsonify({'message': error}), status
 

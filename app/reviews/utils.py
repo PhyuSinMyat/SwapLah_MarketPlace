@@ -115,6 +115,122 @@ def check_duplicate_review(db, transaction_id, reviewer_id):
     return row is not None
 
 
+# A review is only allowed once a deal is finalised. The offers epic writes
+# transactions.status='completed'; the reviews test plan calls it 'ACCEPTED'.
+# Accept both (case-insensitive) so reviews work end-to-end against the real
+# offers flow while keeping the wiki/test contract valid.
+REVIEWABLE_STATUSES = frozenset({'completed', 'accepted'})
+
+
+def evaluate_transaction_reviewability(transaction):
+    """Whether a transaction can be reviewed at all (US-19 AC1/AC2).
+
+    Pure — takes the already-fetched transaction row (or None). Only covers
+    the two checks that need nothing but the row itself; participant
+    authorisation (enforce_review_authorisation) and duplicate detection
+    (check_duplicate_review, which needs the DB) stay separate so their
+    short-circuit order — and query count — is unchanged.
+
+    Args:
+        transaction: the transaction row, or None if it doesn't exist
+
+    Returns:
+        tuple: (error_message, status_code) or None if reviewable so far
+    """
+    if transaction is None:
+        return 'Transaction not found', 404
+    if str(transaction['status']).lower() not in REVIEWABLE_STATUSES:
+        return 'Transaction is not completed', 400
+    return None
+
+
+def validate_comment(comment):
+    """Error string for an invalid optional review comment, else None (US-19).
+
+    Args:
+        comment: the optional comment submitted with a review
+
+    Returns:
+        str or None
+    """
+    if comment is not None and not isinstance(comment, str):
+        return 'comment must be a string'
+    if isinstance(comment, str) and len(comment) > 500:
+        return 'comment must not exceed 500 characters'
+    return None
+
+
+def validate_submit_review_body(data):
+    """Validate the POST body for submit_review (US-19). Error string or None.
+
+    Args:
+        data: the raw request JSON body (may be falsy/None)
+
+    Returns:
+        str or None
+    """
+    if not data:
+        return 'Request body must be JSON'
+    if 'transaction_id' not in data:
+        return 'transaction_id is required'
+    if 'rating' not in data:
+        return 'rating is required'
+    if not validate_rating(data['rating']):
+        return 'rating must be an integer between 1 and 5'
+    return validate_comment(data.get('comment'))
+
+
+def build_review_list(rows):
+    """Shape a seller's review rows into the US-09 API response list.
+
+    Pure function — dict-like rows in, plain dicts out. 'response' (US-39)
+    is additive: None until the seller responds, then {'text', 'date'}.
+    """
+    return [
+        {
+            'reviewer_name': row['reviewer_name'],
+            'rating': row['rating'],
+            'date': row['created_at'],
+            'comment': row['comment'] if row['comment'] else 'No comment.',
+            'response': (
+                {'text': row['response_text'], 'date': row['response_date']}
+                if row['response_text'] is not None else None
+            ),
+        }
+        for row in rows
+    ]
+
+
+def evaluate_response_authorisation(review, current_user_id):
+    """Whether current_user_id may post a response to `review` (US-39 AC2).
+
+    Pure — takes the already-fetched review row (or None).
+
+    Returns:
+        tuple: (error_message, status_code) or None if authorised
+    """
+    if review is None:
+        return 'Review not found', 404
+    if review['reviewee_id'] != current_user_id:
+        return 'Only the reviewed seller may respond', 403
+    return None
+
+
+def evaluate_report_authorisation(review, current_user_id):
+    """Whether current_user_id may report `review` (US-50 AC3).
+
+    Pure — takes the already-fetched review row (or None).
+
+    Returns:
+        tuple: (error_message, status_code) or None if authorised
+    """
+    if review is None:
+        return 'Review not found', 404
+    if review['reviewer_id'] == current_user_id:
+        return 'You cannot report your own review', 403
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Seller response helpers (US-39)
 # ---------------------------------------------------------------------------
