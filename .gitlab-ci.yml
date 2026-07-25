@@ -63,8 +63,12 @@ lint:
 # ---------------------------------------------------------------------------
 unit-test:
   stage: test
+  # Reports its own coverage number (in addition to the combined
+  # unit+api figure the "coverage" job below already shows), so the
+  # rubric's "unit test coverage >= 75%" can be checked directly off this
+  # job's own log rather than a blended number from a different job.
   script:
-    - pytest tests/unit --no-cov -v --junitxml=report-unit.xml
+    - pytest tests/unit --cov=app --cov-report=term-missing -v --junitxml=report-unit.xml
   artifacts:
     when: always
     reports:
