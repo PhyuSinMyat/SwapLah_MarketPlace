@@ -7,6 +7,8 @@ from app.listings.validators import (
     VALID_CATEGORIES,
     VALID_CONDITIONS,
     SORT_CLAUSES,
+    MAX_TITLE_LENGTH,
+    MAX_DESCRIPTION_LENGTH,
     normalize_price,
     validate_category,
     validate_condition,
@@ -71,6 +73,18 @@ def test_normalize_price_rejects_bool():
     assert err == 'price must be a positive number'
 
 
+def test_normalize_price_rejects_negative():
+    price, err = normalize_price(-5)
+    assert price is None
+    assert err == 'price must be a positive number'
+
+
+def test_normalize_price_rejects_zero():
+    price, err = normalize_price(0)
+    assert price is None
+    assert err == 'price must be a positive number'
+
+
 def test_validate_create_valid_payload_returns_none():
     assert validate_create(VALID_CREATE, has_image=True) is None
 
@@ -95,6 +109,18 @@ def test_validate_create_rejects_invalid_category():
     assert err.startswith('category must be one of:')
 
 
+def test_validate_create_rejects_title_over_max_length():
+    err = validate_create(dict(VALID_CREATE, title='x' * (MAX_TITLE_LENGTH + 1)), has_image=True)
+    assert err == f'title must not exceed {MAX_TITLE_LENGTH} characters'
+
+
+def test_validate_create_rejects_description_over_max_length():
+    err = validate_create(
+        dict(VALID_CREATE, description='x' * (MAX_DESCRIPTION_LENGTH + 1)), has_image=True
+    )
+    assert err == f'description must not exceed {MAX_DESCRIPTION_LENGTH} characters'
+
+
 def test_validate_edit_requires_body():
     assert validate_edit(None) == 'Request body is required'
 
@@ -108,6 +134,29 @@ def test_validate_edit_requires_an_editable_field():
 def test_validate_edit_rejects_blank_provided_field():
     err = validate_edit({'title': '   '})
     assert err == 'title cannot be blank'
+
+
+def test_validate_edit_rejects_none_provided_field():
+    err = validate_edit({'title': None})
+    assert err == 'title cannot be blank'
+
+
+def test_validate_edit_rejects_title_over_max_length():
+    err = validate_edit({'title': 'x' * (MAX_TITLE_LENGTH + 1)})
+    assert err == f'title must not exceed {MAX_TITLE_LENGTH} characters'
+
+
+def test_validate_edit_rejects_description_over_max_length():
+    err = validate_edit({'description': 'x' * (MAX_DESCRIPTION_LENGTH + 1)})
+    assert err == f'description must not exceed {MAX_DESCRIPTION_LENGTH} characters'
+
+
+def test_validate_edit_rejects_non_string_price_type():
+    # _normalize_price_type's non-None/non-str fallthrough (e.g. an int)
+    # is passed straight to validate_price_type, which rejects it.
+    err = validate_edit({'price_type': 123})
+    assert err is not None
+    assert err.startswith('price_type must be one of:')
 
 
 def test_validate_edit_rejects_invalid_condition():
