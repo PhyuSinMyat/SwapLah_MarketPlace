@@ -164,6 +164,94 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     return "swap", None, swap_listing_id
 
 
+def evaluate_listing_availability(listing):
+    """Whether a listing exists and is active (US-02/US-03/US-12).
+
+    Pure — takes the already-fetched listing row (or None).
+
+    Returns:
+        str or None: 'not_found', or None if the listing is available
+    """
+    if not listing or listing["status"] != 'active':
+        return 'not_found'
+    return None
+
+
+def evaluate_listing_owner_access(listing, owner_id):
+    """Whether owner_id may view this listing's offers (US-12 AC3/AC7).
+
+    Pure — takes the already-fetched listing row (or None).
+
+    Returns:
+        str or None: 'not_found', 'forbidden', or None if allowed
+    """
+    if not listing or listing["status"] != 'active':
+        return 'not_found'
+    if listing["seller_id"] != owner_id:
+        return 'forbidden'
+    return None
+
+
+def evaluate_has_active_listings(buyer_listings):
+    """Whether a buyer has at least one active listing to propose as a swap
+    (US-03 AC — a swap requires an item to offer).
+
+    Pure — takes the buyer's already-fetched list of active listing ids.
+
+    Returns:
+        bool: True if the buyer has at least one active listing
+    """
+    return bool(buyer_listings)
+
+
+def evaluate_swap_listing_active(swap_listing):
+    """Whether the item being offered in a swap is still active (US-03).
+
+    Pure — takes the already-fetched swap-listing row (or None).
+
+    Returns:
+        bool: True if the swap listing exists and is active
+    """
+    return bool(swap_listing) and swap_listing["status"] == 'active'
+
+
+def build_price_offer_response(offer_id, price_offer):
+    """Shape the response for a newly-created price offer (US-02).
+
+    Pure function — plain values in, plain response dict out.
+    """
+    return {
+        "message": "Price offer submitted successfully",
+        "offer_id": offer_id,
+        "offer_type": "price",
+        "proposed_price": float(price_offer)
+    }
+
+
+def build_swap_offer_response(offer_id, swap_listing_id):
+    """Shape the response for a newly-created swap offer (US-03).
+
+    Pure function — plain values in, plain response dict out.
+    """
+    return {
+        "message": "Swap offer submitted successfully",
+        "offer_id": offer_id,
+        "offer_type": "swap",
+        "swap_listing_id": int(swap_listing_id)
+    }
+
+
+def resolve_page_auth_guard(is_logged_in):
+    """Whether a page request should redirect to /login (mirrors reviews_bp).
+
+    Pure — takes the already-computed "is a user session present?" boolean.
+
+    Returns:
+        bool: True if the request should be redirected to /login
+    """
+    return not is_logged_in
+
+
 def build_listing_offers_response(listing_id, listing_title, status_filter, offers):
     """Shape a listing's offers list into the API response (US-12 AC1/AC4).
 

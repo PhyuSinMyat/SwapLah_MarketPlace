@@ -37,7 +37,14 @@ from app.offers.validators import (
     build_my_offers_response,
     build_transaction_history_response,
     build_transaction_detail_response,
-    tag_transaction_role
+    tag_transaction_role,
+    evaluate_listing_availability,
+    evaluate_listing_owner_access,
+    evaluate_has_active_listings,
+    evaluate_swap_listing_active,
+    build_price_offer_response,
+    build_swap_offer_response,
+    resolve_page_auth_guard,
 )
 
 offers_bp = Blueprint("offers", __name__)
@@ -45,7 +52,7 @@ offers_bp = Blueprint("offers", __name__)
 
 def _page_auth_required():
     """Redirect to /login if not logged in, else None (mirrors reviews_bp)."""
-    if not session.get('user_id'):
+    if resolve_page_auth_guard(bool(session.get('user_id'))):
         return redirect('/login')
     return None
 
@@ -62,7 +69,7 @@ def _validate_listing(listing_id, buyer_id, conn):
         (listing_id,)
     ).fetchone()
 
-    if not listing or listing["status"] != 'active':
+    if evaluate_listing_availability(listing) == 'not_found':
         return None, (jsonify({"error": "Listing not found"}), 404)
 
     is_valid, error = validate_offer_ownership(listing["seller_id"], buyer_id)
@@ -96,12 +103,7 @@ def _handle_price_offer(listing_id, buyer_id, price_offer, conn):
     )
     conn.commit()
 
-    return jsonify({
-        "message": "Price offer submitted successfully",
-        "offer_id": cursor.lastrowid,
-        "offer_type": "price",
-        "proposed_price": float(price_offer)
-    }), 201
+    return jsonify(build_price_offer_response(cursor.lastrowid, price_offer)), 201
 
 
 def _get_buyer_listings(buyer_id, conn):
@@ -115,7 +117,7 @@ def _get_buyer_listings(buyer_id, conn):
 
 def _validate_swap_listing(swap_listing_id, buyer_id, buyer_listings, conn):
     """Validate swap listing is owned and active."""
-    if not buyer_listings:
+    if not evaluate_has_active_listings(buyer_listings):
         return jsonify({
             "error": "You must have at least one active listing to propose a swap"
         }), 400
@@ -129,7 +131,7 @@ def _validate_swap_listing(swap_listing_id, buyer_id, buyer_listings, conn):
         (int(swap_listing_id), buyer_id)
     ).fetchone()
 
-    if not swap_listing or swap_listing["status"] != 'active':
+    if not evaluate_swap_listing_active(swap_listing):
         return jsonify({
             "error": "The item you are offering is no longer active"
         }), 400
@@ -155,12 +157,7 @@ def _handle_swap_offer(listing_id, buyer_id, swap_listing_id, conn):
     )
     conn.commit()
 
-    return jsonify({
-        "message": "Swap offer submitted successfully",
-        "offer_id": cursor.lastrowid,
-        "offer_type": "swap",
-        "swap_listing_id": int(swap_listing_id)
-    }), 201
+    return jsonify(build_swap_offer_response(cursor.lastrowid, swap_listing_id)), 201
 
 
 @offers_bp.route("/api/offers", methods=["POST"])
@@ -209,10 +206,10 @@ def _verify_listing_ownership(listing_id, owner_id, conn):
         (listing_id,)
     ).fetchone()
 
-    if not listing or listing["status"] != 'active':
+    result = evaluate_listing_owner_access(listing, owner_id)
+    if result == 'not_found':
         return None, (jsonify({"error": "Listing not found"}), 404)
-
-    if listing["seller_id"] != owner_id:
+    if result == 'forbidden':
         return None, (jsonify({
             "error": "Only listing owner can view offers"
         }), 403)
