@@ -37,12 +37,28 @@ def generate_access_token(user):
     return token, jti, expires_at
 
 
-def _extract_bearer_token():
-    """Return the raw token from the Authorization header, or None."""
-    header = request.headers.get('Authorization', '')
+def parse_bearer_token(header_value):
+    """Return the raw token from an Authorization header value, or None.
+
+    Pure function — takes the header's string value directly rather than
+    reading `request.headers` itself, so the "Bearer <token>" parsing rule
+    is unit-testable without a Flask request context.
+
+    Args:
+        header_value: the raw 'Authorization' header value, or '' if absent
+
+    Returns:
+        str or None
+    """
+    header = header_value or ''
     if not header.startswith('Bearer '):
         return None
     return header[len('Bearer '):].strip() or None
+
+
+def _extract_bearer_token():
+    """Return the raw token from the current request's Authorization header."""
+    return parse_bearer_token(request.headers.get('Authorization', ''))
 
 
 def is_blacklisted(jti):
