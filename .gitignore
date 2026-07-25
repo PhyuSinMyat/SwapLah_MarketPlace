@@ -9,6 +9,10 @@ htmlcov/
 coverage.xml
 instance/
 
+# Selenium failure screenshots (CI uploads these as pipeline artifacts;
+# no reason to commit them locally)
+tests/ui/screenshots/
+
 # Editor / tooling (do not commit personal config to the team repo)
 .claude/
 .venv/

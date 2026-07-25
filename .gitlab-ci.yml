@@ -111,6 +111,8 @@ ui-test:
     - kill $SERVER_PID
   artifacts:
     when: always
+    paths:
+      - tests/ui/screenshots/
     reports:
       junit: report-ui.xml
     expire_in: 1 week
