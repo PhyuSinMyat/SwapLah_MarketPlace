@@ -12,26 +12,19 @@ from flask import request, jsonify, session
 
 from app.db import get_db
 from . import reports_bp
+from .validators import (
+    validate_report_required_fields,
+    validate_report_reason,
+    validate_report_description,
+    validate_report_ownership,
+    serialize_report,
+    build_reports_response,
+)
 
 # Exact strings required by the acceptance criteria
 LISTING_NOT_FOUND = 'Listing not found.'
-INVALID_REASON = 'Invalid reason. Please select a valid option.'
-CANNOT_REPORT_OWN = 'You cannot report your own listing.'
-NO_REPORTS_MESSAGE = 'You have not submitted any reports.'
-
-REQUIRED_FIELDS = ('listing_id', 'reason', 'description')
-APPROVED_REPORT_REASONS = (
-    'Spam',
-    'Inappropriate Content',
-    'Fraud',
-    'Misleading Information',
-    'Other',
-)
 REPORT_STATUS_PENDING = 'PENDING'
 LISTING_STATUS_REMOVED = 'removed'
-
-# Maximum lengths for report text fields (A05:2025).
-MAX_REPORT_DESCRIPTION_LENGTH = 1000
 
 
 # ---------------------------------------------------------------------------
@@ -48,23 +41,6 @@ def _api_auth_required():
     if not _current_user_id():
         return '', 401
     return None
-
-
-def _serialize_report(row):
-    """Convert a joined reports row into the API response shape."""
-    # Intentionally distinct from admin.utils.serialize_report (that one also
-    # carries reporter_name for the admin queue); the small overlap is expected.
-    # pylint: disable=duplicate-code
-    return {
-        'id': row['id'],
-        'listing_id': row['listing_id'],
-        'listing_title': row['listing_title'],
-        'reporter_id': row['reporter_id'],
-        'reason': row['reason'],
-        'description': row['description'],
-        'status': row['status'],
-        'submitted_at': row['submitted_at'],
-    }
 
 
 def _fetch_report(db, report_id):
@@ -87,9 +63,11 @@ def _validate_listing(db, data):
     """Return (listing_row, error_tuple). One of the two is always None.
 
     Enforces AC3 (required fields), AC4 (listing exists / not removed),
-    AC6 (not your own), AC5 (reason whitelist) — in that order.
+    AC6 (not your own), AC5 (reason whitelist) — in that order. The actual
+    rule for each is a pure function in validators.py; this only owns the
+    DB fetch and response-code wiring.
     """
-    missing = [field for field in REQUIRED_FIELDS if not data.get(field)]
+    missing = validate_report_required_fields(data)
     if missing:
         return None, (jsonify({
             'error': f"Missing required field(s): {', '.join(missing)}",
@@ -107,17 +85,14 @@ def _validate_listing(db, data):
     if listing is None or listing['status'] == LISTING_STATUS_REMOVED:
         return None, (jsonify({'error': LISTING_NOT_FOUND}), 404)
 
-    if listing['seller_id'] == _current_user_id():
-        return None, (jsonify({'error': CANNOT_REPORT_OWN}), 403)
-
-    if data['reason'] not in APPROVED_REPORT_REASONS:
-        return None, (jsonify({'error': INVALID_REASON}), 400)
-
-    # Length limit on description (A05:2025 — bounds input).
-    if len(str(data['description'])) > MAX_REPORT_DESCRIPTION_LENGTH:
-        return None, (jsonify({
-            'error': f'Description must not exceed {MAX_REPORT_DESCRIPTION_LENGTH} characters'
-        }), 400)
+    validations = (
+        (validate_report_ownership(listing['seller_id'], _current_user_id()), 403),
+        (validate_report_reason(data['reason']), 400),
+        (validate_report_description(data['description']), 400),
+    )
+    for error, status_code in validations:
+        if error:
+            return None, (jsonify({'error': error}), status_code)
 
     return listing, None
 
@@ -146,7 +121,7 @@ def submit_report():
     db.commit()
     return jsonify({
         'message': 'Report submitted successfully.',
-        'report': _serialize_report(_fetch_report(db, cursor.lastrowid)),
+        'report': serialize_report(_fetch_report(db, cursor.lastrowid)),
     }), 201
 
 
@@ -171,8 +146,6 @@ def my_reports():
         'ORDER BY rep.submitted_at DESC, rep.id DESC',
         (_current_user_id(),),
     ).fetchall()
-    reports = [_serialize_report(r) for r in rows]
+    reports = [serialize_report(r) for r in rows]
 
-    if not reports:
-        return jsonify({'message': NO_REPORTS_MESSAGE, 'reports': []}), 200
-    return jsonify({'reports': reports}), 200
+    return jsonify(build_reports_response(reports)), 200
