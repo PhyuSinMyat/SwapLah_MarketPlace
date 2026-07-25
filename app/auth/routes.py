@@ -468,7 +468,7 @@ def forgot_password():
     # Check if user exists (for internal logging only).
     # Always return success to prevent email enumeration.
     db = get_db()
-    user = db.execute(
+    user = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, email FROM users WHERE email = ?', (email,)
     ).fetchone()
 
