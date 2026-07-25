@@ -28,6 +28,7 @@
         <th scope="col">Type</th>
         <th scope="col">Status</th>
         <th scope="col">Date</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody id="transactions-body"></tbody>
@@ -85,6 +86,7 @@
           <td>${escapeHtml(txn.transaction_type)}</td>
           <td><span class="badge text-bg-success text-uppercase">${escapeHtml(txn.status)}</span></td>
           <td>${escapeHtml(date)}</td>
+          <td><a href="/transactions/${txn.id}">Details</a></td>
         </tr>`;
     }).join('');
     show('transactions-wrap');

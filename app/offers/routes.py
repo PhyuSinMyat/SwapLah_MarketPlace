@@ -6,9 +6,11 @@ PUT  /api/offers/<id>/accept  — Accept an offer (seller only)
 PUT  /api/offers/<id>/reject  — Reject an offer (seller only)
 GET  /api/offers/mine         — View own submitted offers (buyer only)
 GET  /api/transactions        — View transaction history
+GET  /api/transactions/<id>   — View one transaction's full detail
 
 GET  /offers/mine             — page: buyer's own submitted offers
 GET  /transactions            — page: transaction history
+GET  /transactions/<id>       — page: one transaction's full detail
 
 Auth pattern matches the rest of the app (see app/reviews/routes.py):
   API endpoints → 401 with an empty body when unauthenticated.
@@ -32,7 +34,8 @@ from app.offers.validators import (
     validate_offer_rejection,
     derive_transaction_fields,
     build_my_offers_response,
-    build_transaction_history_response
+    build_transaction_history_response,
+    describe_transaction_type
 )
 
 offers_bp = Blueprint("offers", __name__)
@@ -492,12 +495,26 @@ def _fetch_transactions_for_user(user_id, conn):
 
 
 def _fetch_transaction_by_id(transaction_id, conn):
-    """Fetch a single transaction by id, same shape as the history list."""
+    """Fetch a single transaction by id, with full listing detail (US-42).
+
+    Unlike the history-list query, this also pulls each listing's
+    description/condition/category — not just its title — so the detail
+    view can show full "original/target listing" (AC3) and "swapped
+    listing" (AC4) information, not just a name.
+
+    Soft-deleting or editing a listing only flags/updates its row, never
+    removes it (US-36), so this join always still resolves after either
+    change (AC10).
+    """
     return conn.execute("""
         SELECT
             t.id, t.offer_id as accepted_offer_id, t.listing_id,
-            l.title as listing_title,
+            l.title as listing_title, l.description as listing_description,
+            l.condition as listing_condition, l.category as listing_category,
             t.swap_listing_id, sl.title as swap_listing_title,
+            sl.description as swap_listing_description,
+            sl.condition as swap_listing_condition,
+            sl.category as swap_listing_category,
             t.transaction_type, t.amount, t.status, t.transaction_date,
             t.buyer_id, ub.display_name as buyer_name,
             t.seller_id, us.display_name as seller_name
@@ -513,7 +530,7 @@ def _fetch_transaction_by_id(transaction_id, conn):
 @offers_bp.route("/api/transactions/<int:transaction_id>", methods=["GET"])
 @require_auth
 def get_transaction_detail(transaction_id):
-    """View a single transaction's status (US-43).
+    """View a single transaction's full detail (US-43 status, US-42 detail).
 
     Only the buyer or seller in the transaction may view it — everyone
     else gets 404 (transaction doesn't exist, from their point of view)
@@ -528,6 +545,7 @@ def get_transaction_detail(transaction_id):
 
     txn = dict(row)
     txn["role"] = "buyer" if row["buyer_id"] == current_user_id else "seller"
+    txn["transaction_type_label"] = describe_transaction_type(row["transaction_type"])
     return jsonify(txn), 200
 
 
@@ -585,3 +603,19 @@ def transaction_history_page():
     if guard:
         return guard
     return render_template('offers/transactions.html', protected=True)
+
+
+@offers_bp.route("/transactions/<int:transaction_id>", methods=["GET"])
+def transaction_detail_page(transaction_id):
+    """US-42: page showing one transaction's full detail.
+
+    Loads client-side from GET /api/transactions/<id>; unauthenticated
+    visitors are redirected to /login (AC9), same as the other pages
+    in this blueprint.
+    """
+    guard = _page_auth_required()
+    if guard:
+        return guard
+    return render_template(
+        'offers/transaction_detail.html', protected=True, transaction_id=transaction_id
+    )
