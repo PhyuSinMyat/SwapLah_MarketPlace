@@ -24,8 +24,8 @@ from . import admin_bp
 from .utils import (
     serialize_report,
     serialize_user,
+    serialize_listing_for_admin,
     record_admin_action,
-    REPORT_STATUS_PENDING,
     REPORT_STATUS_RESOLVED,
     LISTING_STATUS_REMOVED,
     ACCOUNT_STATUS_ACTIVE,
@@ -40,7 +40,10 @@ from .utils import (
     TARGET_TYPE_REPORT,
     build_user_query,
     any_filter_applied,
-    NO_USERS_MATCH,
+    check_report_actionable,
+    check_user_exists,
+    check_user_suspendable,
+    build_users_list_payload,
 )
 
 REPORT_ALREADY_RESOLVED = 'Report has already been resolved.'
@@ -142,9 +145,10 @@ def remove_reported_listing(report_id):
     report = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, listing_id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
-    if report is None:
+    result = check_report_actionable(report)
+    if result == 'not_found':
         return jsonify({'error': 'Report not found'}), 404
-    if report['status'] != REPORT_STATUS_PENDING:
+    if result == 'already_resolved':
         # One-way state machine: a resolved report cannot be re-actioned.
         return jsonify({'error': REPORT_ALREADY_RESOLVED}), 409
 
@@ -178,9 +182,10 @@ def dismiss_report(report_id):
     report = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
-    if report is None:
+    result = check_report_actionable(report)
+    if result == 'not_found':
         return jsonify({'error': 'Report not found'}), 404
-    if report['status'] != REPORT_STATUS_PENDING:
+    if result == 'already_resolved':
         # One-way state machine: a resolved report cannot be re-actioned.
         return jsonify({'error': REPORT_ALREADY_RESOLVED}), 409
 
@@ -215,23 +220,7 @@ def _fetch_all_listings(db):
         '       image, status, is_deleted, created_at, updated_at '
         'FROM listings ORDER BY created_at DESC, id DESC'
     ).fetchall()
-    return [
-        {
-            'id': r['id'],
-            'seller_id': r['seller_id'],
-            'title': r['title'],
-            'description': r['description'],
-            'price': r['price'],
-            'category': r['category'],
-            'condition': r['condition'],
-            'image': r['image'],
-            'status': r['status'],
-            'is_deleted': bool(r['is_deleted']),
-            'created_at': r['created_at'],
-            'updated_at': r['updated_at'],
-        }
-        for r in rows
-    ]
+    return [serialize_listing_for_admin(r) for r in rows]
 
 
 @admin_bp.route('/api/admin/listings', methods=['GET'])
@@ -283,9 +272,9 @@ def list_users():
     role_filter = request.args.get('role', '')
 
     users = _fetch_users(get_db(), search_term, status_filter, role_filter)
-    payload = {'users': users}
-    if not users and any_filter_applied(search_term, status_filter, role_filter):
-        payload['message'] = NO_USERS_MATCH
+    payload = build_users_list_payload(
+        users, any_filter_applied(search_term, status_filter, role_filter)
+    )
     return jsonify(payload), 200
 
 
@@ -297,9 +286,9 @@ def suspend_user(user_id):
     target = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id, is_admin FROM users WHERE id = ?', (user_id,)
     ).fetchone()
-    if target is None:
+    if check_user_exists(target) == 'not_found':
         return jsonify({'error': 'User not found'}), 404
-    if target['is_admin']:
+    if check_user_suspendable(target) == 'admin_protected':
         return jsonify({'error': ADMIN_PROTECTED_MESSAGE}), 403
 
     db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
@@ -325,7 +314,7 @@ def reinstate_user(user_id):
     target = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
         'SELECT id FROM users WHERE id = ?', (user_id,)
     ).fetchone()
-    if target is None:
+    if check_user_exists(target) == 'not_found':
         return jsonify({'error': 'User not found'}), 404
 
     db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
