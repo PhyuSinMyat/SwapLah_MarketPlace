@@ -22,7 +22,9 @@ from .jwt_utils import (
     generate_access_token, blacklist_token, require_jwt, start_session, end_session,
 )
 
-_NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
+_NYP_EMAIL_RE = re.compile(
+    r'^(2[45]\d{4}[a-z]|admin)@mymail\.nyp\.edu\.sg$', re.IGNORECASE
+)
 
 
 # ---------------------------------------------------------------------------
@@ -431,6 +433,50 @@ def profile(user_id=None):
 # blueprints already rely on — see app/reviews/routes.py's _page_auth_required,
 # which redirects to this exact '/login' path).
 # ---------------------------------------------------------------------------
+
+@auth_bp.route('/forgot-password', methods=['GET'])
+def forgot_password_page():
+    """Forgot password form page."""
+    if session.get('user_id'):
+        return redirect('/dashboard')
+    return render_template('auth/forgot_password.html')
+
+
+@auth_bp.route('/api/forgot-password', methods=['POST'])
+@rate_limit(max_requests=3, window_seconds=60)
+def forgot_password():
+    """Handle forgot password request.
+
+    Always returns success to prevent email enumeration.
+    In production this would send a reset email; for now it
+    logs the request and returns a generic confirmation.
+    """
+    data = request.get_json(silent=True) or {}
+    email = str(data.get('email', '')).strip().lower()
+
+    if not email:
+        return jsonify({'error': 'Email is required.'}), 400
+
+    if not _NYP_EMAIL_RE.match(email):
+        return jsonify({'error': 'Only NYP email addresses are accepted.'}), 400
+
+    # Check if user exists (for internal logging only).
+    # Always return success to prevent email enumeration.
+    db = get_db()
+    user = db.execute(
+        'SELECT id, email FROM users WHERE email = ?', (email,)
+    ).fetchone()
+
+    if user:
+        current_app.logger.info(
+            'Password reset requested for user_id=%s', user['id']
+        )
+
+    return jsonify({
+        'message': 'If an account with that email exists, '
+                   'a password reset link has been sent.'
+    }), 200
+
 
 @auth_bp.route('/register', methods=['GET'])
 def register_page():
