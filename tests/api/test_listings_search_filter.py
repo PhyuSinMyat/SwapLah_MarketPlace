@@ -111,16 +111,26 @@ def test_tc_list_search_004_soft_deleted_listings_excluded(auth_client, app):
 
 
 # ---------------------------------------------------------------------------
-# US-16 AC5 — search is public
+# 2.1.b.viii — browsing/searching requires login like every other page
 # ---------------------------------------------------------------------------
 
-def test_tc_list_search_005_public_endpoint_returns_200(client, app):
+def test_tc_list_search_005_requires_login(client, app):
     with app.app_context():
         db = get_db()
         seed_user(db, 1, 'Seller')
         seed_listing(db, 1, seller_id=1, title='Python Textbook', description='Intro to Python')
 
     resp = _get(client, search='python')
+    assert resp.status_code == 401
+
+
+def test_tc_list_search_005b_logged_in_search_returns_200(auth_client, app):
+    with app.app_context():
+        db = get_db()
+        seed_user(db, 1, 'Seller')
+        seed_listing(db, 1, seller_id=1, title='Python Textbook', description='Intro to Python')
+
+    resp = _get(auth_client, search='python')
     assert resp.status_code == 200
     assert len(resp.get_json()) == 1
 

@@ -25,7 +25,7 @@ this document in every sprint review.
 - [ ] Tests are isolated (each creates and destroys its own data)
 - [ ] Test functions named descriptively (reference AC numbers)
 - [ ] `pytest` passes locally with zero failures
-- [ ] Current project: 97% coverage, 292/292 tests passing
+- [ ] Current project: 96% combined unit+API coverage, 971/971 unit+API tests passing, plus 64 Selenium UI tests
 
 ## 3. Pipeline (GitLab CI)
 

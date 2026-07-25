@@ -110,7 +110,7 @@ def test_us45_ac2_removed_listing_hidden_from_public_browse(client, app):
     login_session(client, ADMIN_ID)
     client.post(f'/admin/reports/{PENDING_REPORT}/remove')
 
-    resp = client.get('/api/listings')  # public, active-only
+    resp = client.get('/api/listings')  # active-only
     ids = [item['id'] for item in resp.get_json()]
     assert LISTING_ID not in ids
 

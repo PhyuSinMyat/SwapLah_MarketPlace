@@ -2,7 +2,7 @@
 
 REST endpoints under /api/admin. Each test seeds its own isolated in-memory DB.
 'Remove' integrates with the Listings epic: it sets listings.status='removed',
-which the public GET /api/listings query (status='active') hides.
+which the GET /api/listings query (status='active') hides.
 """
 from app.db import get_db
 from tests.conftest import seed_account, seed_listing, seed_report, login_session
@@ -94,7 +94,7 @@ def test_us05_ac3_removed_listing_hidden_from_browse(client, app):
     login_session(client, ADMIN_ID)
     client.post(f'/api/admin/reports/{REPORT_ID}/remove')
 
-    resp = client.get('/api/listings')  # public, active-only
+    resp = client.get('/api/listings')  # active-only
     assert resp.status_code == 200
     ids = [item['id'] for item in resp.get_json()]
     assert LISTING_ID not in ids

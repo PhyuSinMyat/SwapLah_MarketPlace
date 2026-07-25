@@ -111,7 +111,13 @@ def browse_page():
     loaded client-side from GET /api/listings, so sort (US-27) and delete
     (US-26) reuse the same API the tests exercise. current_user_id lets the page
     show Edit/Delete buttons only on the viewer's own listings (the API still
-    enforces ownership)."""
+    enforces ownership).
+
+    Unauthenticated visitors are redirected to /login (2.1.b.viii — logged-out
+    users may not access any part of the application besides the Login page).
+    """
+    if not _current_user_id():
+        return redirect('/login')
     return render_template(
         'listings/browse.html',
         current_user_id=_current_user_id(),
@@ -254,7 +260,14 @@ def list_listings():
 
     Returns a bare array by default; when ?page= or ?limit= is supplied it
     returns {listings, total, page, pages} (US-47/AC2).
+
+    Requires login (2.1.b.viii — logged-out users may not access any part of
+    the application besides the Login page).
     """
+    guard = _api_auth_required()
+    if guard:
+        return guard
+
     search_term = (request.args.get('search') or '').strip()
     category = (request.args.get('category') or '').strip()
     condition = (request.args.get('condition') or '').strip()
