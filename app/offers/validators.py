@@ -241,3 +241,19 @@ def validate_transaction_status(status):
     if not status or str(status).lower() not in VALID_TRANSACTION_STATUSES:
         return False, f"Invalid transaction status: {status!r}"
     return True, None
+
+
+def describe_transaction_type(transaction_type):
+    """Human-readable label for a stored transaction type (US-42 AC2/AC3/AC4).
+
+    Pure function — transactions are stored as 'sale'/'swap' (see
+    derive_transaction_fields), but the detail view must display the exact
+    wording "Price Offer" / "Swap Offer".
+
+    Args:
+        transaction_type: 'sale' or 'swap', as stored on the transaction row
+
+    Returns:
+        str: "Price Offer" or "Swap Offer"
+    """
+    return "Price Offer" if transaction_type == "sale" else "Swap Offer"
