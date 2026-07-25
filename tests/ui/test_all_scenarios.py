@@ -3,6 +3,7 @@ Comprehensive Selenium UI Test Suite — SwapLah
 Single browser session stays open. Run: python tests/ui/test_all_scenarios.py
 Prerequisites: python seed_dev.py && python run.py (localhost:5000)
 """
+import os
 import time, random
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -38,6 +39,10 @@ def run_all():
     options = webdriver.ChromeOptions()
     options.add_argument("--window-size=1400,1000")
     options.add_argument("--disable-search-engine-choice-screen")
+    if os.environ.get("CI"):
+        options.add_argument("--headless")
+        options.add_argument("--no-sandbox")
+        options.add_argument("--disable-dev-shm-usage")
     d = webdriver.Chrome(options=options)
     d.implicitly_wait(WAIT)
     passed = 0; failed = 0; total = 45
@@ -537,9 +542,39 @@ def run_all():
     print(f"\n{'='*60}")
     print(f"Results: {passed} passed, {failed} failed, {total} total")
     print(f"{'='*60}")
-    print("\nBrowser left open. Close manually or press Ctrl+C.")
-    input("Press Enter to close browser...")
-    d.quit()
+
+    # In CI (headless) just exit; locally keep browser open
+    if os.environ.get("CI") or "--headless" in str(options.arguments):
+        d.quit()
+    else:
+        print("\nBrowser left open. Close manually or press Ctrl+C.")
+        try:
+            input("Press Enter to close browser...")
+        except (EOFError, KeyboardInterrupt):
+            pass
+        d.quit()
 
 if __name__ == "__main__":
+    run_all()
+
+
+# ---------------------------------------------------------------------------
+# pytest entry point — allows `pytest tests/ui/test_all_scenarios.py` in CI.
+# Skips if no server is running (matches existing team pattern).
+# ---------------------------------------------------------------------------
+def _server_available():
+    """Check if the Flask dev server is reachable."""
+    import urllib.request
+    try:
+        urllib.request.urlopen(f"{BASE_URL}/api/health", timeout=3)
+        return True
+    except Exception:
+        return False
+
+
+def test_all_scenarios_suite():
+    """Run the full scenario suite (skips if server unavailable)."""
+    import pytest
+    if not _server_available():
+        pytest.skip("Dev server not running at " + BASE_URL)
     run_all()

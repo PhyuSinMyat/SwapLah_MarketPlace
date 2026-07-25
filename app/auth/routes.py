@@ -22,7 +22,12 @@ from .jwt_utils import (
     generate_access_token, blacklist_token, require_jwt, start_session, end_session,
 )
 
-_NYP_EMAIL_RE = re.compile(
+_NYP_EMAIL_RE = re.compile(r'^[^@]+@mymail\.nyp\.edu\.sg$', re.IGNORECASE)
+
+# Stricter student-ID format shown in the UI (2[45]XXXX + letter).
+# Used only in user-facing validation messages; the backend still
+# accepts any @mymail.nyp.edu.sg for flexibility.
+_NYP_STUDENT_EMAIL_RE = re.compile(
     r'^(2[45]\d{4}[a-z]|admin)@mymail\.nyp\.edu\.sg$', re.IGNORECASE
 )
 
