@@ -20,10 +20,8 @@ from .utils import (
     ACCOUNT_STATUS_ACTIVE,
     ACCOUNT_STATUS_SUSPENDED,
     LISTING_STATUS_REMOVED,
+    build_dashboard_payload,
 )
-
-# US-25 AC3: exact empty-state text (asserted verbatim by the tests).
-DASHBOARD_EMPTY_MESSAGE = 'No activity to report.'
 
 
 def _count(db, sql, args=()):
@@ -106,11 +104,5 @@ def dashboard_overview():
     """
     db = get_db()
     recent = _recent_pending_reports(db)
-    payload = {
-        'stats': _marketplace_stats(db),
-        'recent_reports': recent,
-    }
-    # AC3: empty-state message when there are no pending reports.
-    if not recent:
-        payload['message'] = DASHBOARD_EMPTY_MESSAGE
+    payload = build_dashboard_payload(_marketplace_stats(db), recent)
     return jsonify(payload), 200

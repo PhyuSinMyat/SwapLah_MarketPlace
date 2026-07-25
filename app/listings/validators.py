@@ -225,3 +225,111 @@ def validate_edit(data):
             return error
 
     return None
+
+
+# ---------------------------------------------------------------------------
+# Response shaping + pagination — pure functions extracted from routes.py so
+# they're unit-testable without a database or Flask app context.
+# ---------------------------------------------------------------------------
+
+# Default listings shown per page when pagination is requested (US-47/AC2).
+DEFAULT_PAGE_SIZE = 10
+
+
+def clean_value(value):
+    """Trim surrounding whitespace from string values; pass others through."""
+    return value.strip() if isinstance(value, str) else value
+
+
+def build_listing_payload(row):
+    """Convert a listings row into the public API response shape."""
+    return {
+        'id': row['id'],
+        'seller_id': row['seller_id'],
+        'title': row['title'],
+        'description': row['description'],
+        'price': row['price'],
+        'price_type': row['price_type'],
+        'category': row['category'],
+        'condition': row['condition'],
+        'image': row['image'],
+        'created_at': row['created_at'],
+        'updated_at': row['updated_at'],
+    }
+
+
+def build_detail_payload(row):
+    """US-46: list payload plus the seller's public contact details.
+
+    The row is expected to carry the joined users columns (display_name, email,
+    contact_number) alongside the listing columns.
+    """
+    payload = build_listing_payload(row)
+    payload['seller'] = {
+        'display_name': row['display_name'],
+        'email': row['email'],
+        'contact_number': row['contact_number'],
+    }
+    return payload
+
+
+def resolve_positive_int(value, default):
+    """Parse *value* to an int >= 1, falling back to *default* otherwise."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 1 else default
+
+
+def resolve_pagination(page_arg, limit_arg):
+    """Return (page, limit) if pagination was requested, else (None, None).
+
+    Pagination is opt-in: only a request carrying ?page= or ?limit= gets the
+    paged envelope (US-47). Without either param the endpoint returns the full
+    array, preserving the US-16/17/27/37 contract the existing tests rely on.
+
+    Args:
+        page_arg: the raw '?page=' query value, or None if absent
+        limit_arg: the raw '?limit=' query value, or None if absent
+
+    Returns:
+        tuple: (page: int or None, limit: int or None)
+    """
+    if page_arg is None and limit_arg is None:
+        return None, None
+    return (
+        resolve_positive_int(page_arg, default=1),
+        resolve_positive_int(limit_arg, default=DEFAULT_PAGE_SIZE),
+    )
+
+
+def build_listing_update_params(listing_id, data):
+    """Derive the SQL params for a partial listing update (US-07 AC2).
+
+    Only supplied fields are changed (COALESCE keeps the rest); price and
+    price_type are resolved together whenever either is supplied, since a
+    Free/Swap Only listing stores price 0.
+
+    Args:
+        listing_id: the listing's id
+        data: the partial update payload (already passed validate_edit)
+
+    Returns:
+        dict: named params for the UPDATE listings ... query in routes.py
+    """
+    price_changed = 'price' in data or 'price_type' in data
+    price = price_type = None
+    if price_changed:
+        price, price_type, _ = resolve_price(data)
+
+    return {
+        'title': clean_value(data['title']) if 'title' in data else None,
+        'description': clean_value(data['description']) if 'description' in data else None,
+        'category': clean_value(data['category']) if 'category' in data else None,
+        'condition': clean_value(data['condition']) if 'condition' in data else None,
+        'price': price,
+        'price_type': price_type,
+        'price_changed': 1 if price_changed else 0,
+        'listing_id': listing_id,
+    }

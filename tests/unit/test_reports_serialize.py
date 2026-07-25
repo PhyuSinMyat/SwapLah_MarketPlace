@@ -1,5 +1,5 @@
-"""Unit tests — pure helpers for the Reporting epic (app/reports/routes.py)."""
-from app.reports.routes import _serialize_report, APPROVED_REPORT_REASONS
+"""Unit tests — pure helpers for the Reporting epic (app/reports/validators.py)."""
+from app.reports.validators import serialize_report, APPROVED_REPORT_REASONS
 
 
 def test_serialize_report_shape_and_values():
@@ -8,7 +8,7 @@ def test_serialize_report_shape_and_values():
         'reporter_id': 5, 'reason': 'Spam', 'description': 'bad',
         'status': 'PENDING', 'submitted_at': '2026-06-13 10:00:00',
     }
-    out = _serialize_report(row)
+    out = serialize_report(row)
     assert out['listing_title'] == 'Desk Lamp'
     assert out['reporter_id'] == 5
     assert out['status'] == 'PENDING'

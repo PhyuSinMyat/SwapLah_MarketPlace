@@ -22,7 +22,7 @@ from app.db import get_db
 from app.reviews.routes import fetch_review_reports_for_admin  # US-50 AC6
 from . import admin_bp
 from .routes import _fetch_reports, _fetch_users
-from .utils import ACCOUNT_STATUS_ACTIVE
+from .utils import ACCOUNT_STATUS_ACTIVE, resolve_admin_page_guard, flash_category
 from .actions import (
     remove_reported_listing_action,
     dismiss_report_action,
@@ -62,11 +62,16 @@ def _guard_admin_page(db):
 
     Unauthenticated visitors are redirected to /login; an authenticated
     non-admin (or suspended account) is refused with 403. Either way the
-    screen is never rendered for a non-admin.
+    screen is never rendered for a non-admin. The actual decision is the
+    pure resolve_admin_page_guard(); this only supplies the two booleans
+    it needs, short-circuiting the DB lookup when not even logged in.
     """
-    if session.get('user_id') is None:
+    is_logged_in = session.get('user_id') is not None
+    is_active_admin = is_logged_in and _active_admin(db) is not None
+    decision = resolve_admin_page_guard(is_logged_in, is_active_admin)
+    if decision == 'login':
         return redirect('/login')
-    if _active_admin(db) is None:
+    if decision == 'forbidden':
         abort(403)
     return None
 
@@ -98,7 +103,7 @@ def reports_remove_form(report_id):
     ok, message, _status = remove_reported_listing_action(
         db, session['user_id'], report_id,
     )
-    flash(message, 'success' if ok else 'error')
+    flash(message, flash_category(ok))
     return redirect(REPORTS_PATH)
 
 
@@ -112,7 +117,7 @@ def reports_dismiss_form(report_id):
     ok, message, _status = dismiss_report_action(
         db, session['user_id'], report_id,
     )
-    flash(message, 'success' if ok else 'error')
+    flash(message, flash_category(ok))
     return redirect(REPORTS_PATH)
 
 
@@ -142,7 +147,7 @@ def users_suspend_form(user_id):
     ok, message, _status = suspend_user_action(
         db, session['user_id'], user_id,
     )
-    flash(message, 'success' if ok else 'error')
+    flash(message, flash_category(ok))
     return redirect(USERS_PATH)
 
 
@@ -156,7 +161,7 @@ def users_reinstate_form(user_id):
     ok, message, _status = reinstate_user_action(
         db, session['user_id'], user_id,
     )
-    flash(message, 'success' if ok else 'error')
+    flash(message, flash_category(ok))
     return redirect(USERS_PATH)
 
 

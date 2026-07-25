@@ -45,6 +45,89 @@ def serialize_user(row):
     }
 
 
+def serialize_listing_for_admin(row):
+    """Convert a listings row into the US-36 admin oversight response shape.
+
+    Unlike the public listings API, this exposes is_deleted so admins retain
+    visibility of soft-deleted rows.
+    """
+    return {
+        'id': row['id'],
+        'seller_id': row['seller_id'],
+        'title': row['title'],
+        'description': row['description'],
+        'price': row['price'],
+        'category': row['category'],
+        'condition': row['condition'],
+        'image': row['image'],
+        'status': row['status'],
+        'is_deleted': bool(row['is_deleted']),
+        'created_at': row['created_at'],
+        'updated_at': row['updated_at'],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Moderation preconditions — pure decisions shared by the JSON handlers
+# (app/admin/routes.py) and their plain-form counterparts
+# (app/admin/actions.py). Each caller keeps its own exact message wording
+# (routes.py and actions.py intentionally use slightly different strings —
+# see actions.py's module docstring), so these return a plain string tag
+# rather than a message, letting each caller pick its own copy.
+# ---------------------------------------------------------------------------
+
+def check_report_actionable(report):
+    """Whether a pending-report action (remove/dismiss) may proceed (US-05/US-45).
+
+    Pure — takes the already-fetched report row (or None).
+
+    Returns:
+        str or None: 'not_found', 'already_resolved', or None if actionable
+    """
+    if report is None:
+        return 'not_found'
+    if report['status'] != REPORT_STATUS_PENDING:
+        return 'already_resolved'
+    return None
+
+
+def check_user_exists(target):
+    """Whether a target user row was found (US-08/US-48).
+
+    Pure — takes the already-fetched user row (or None).
+
+    Returns:
+        str or None: 'not_found', or None if the user exists
+    """
+    return 'not_found' if target is None else None
+
+
+def check_user_suspendable(target):
+    """Whether an existing user may be suspended (US-08/US-48 AC5).
+
+    Pure — assumes existence was already checked by check_user_exists.
+
+    Returns:
+        str or None: 'admin_protected', or None if suspendable
+    """
+    return 'admin_protected' if target['is_admin'] else None
+
+
+def check_restorable(listing):
+    """Whether a soft-deleted listing may be restored (US-28).
+
+    Pure — takes the already-fetched listing row (or None).
+
+    Returns:
+        str or None: 'not_found', 'already_active', or None if restorable
+    """
+    if listing is None:
+        return 'not_found'
+    if not listing['is_deleted']:
+        return 'already_active'
+    return None
+
+
 # ---------------------------------------------------------------------------
 # US-35 — Admin Audit Log: action vocabulary + write helper
 # ---------------------------------------------------------------------------
@@ -229,3 +312,73 @@ def any_filter_applied(search_term='', status_filter='', role_filter=''):
         build_status_filter_clause(status_filter),
         build_role_filter_clause(role_filter),
     ))
+
+
+def build_users_list_payload(users, filters_applied):
+    """Shape the users list into the US-38 API response.
+
+    Pure function. The no-match message is attached only when a recognised
+    filter was supplied and it matched nothing (AC6) — never on the plain
+    unfiltered listing.
+    """
+    payload = {'users': users}
+    if not users and filters_applied:
+        payload['message'] = NO_USERS_MATCH
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# US-25 dashboard / US-35 audit log / US-28 restore — empty-state payloads
+# ---------------------------------------------------------------------------
+
+# US-25 AC3 / US-28 AC6: exact empty-state text (asserted verbatim by the tests).
+DASHBOARD_EMPTY_MESSAGE = 'No activity to report.'
+NO_REMOVED_LISTINGS = 'No removed listings.'
+
+
+def build_audit_log_payload(serialized_actions):
+    """Shape the audit-log list into the API response (US-35 AC5)."""
+    payload = {'audit_log': serialized_actions}
+    if not serialized_actions:
+        payload['message'] = NO_ADMIN_ACTIONS
+    return payload
+
+
+def build_dashboard_payload(stats, recent_reports):
+    """Shape the dashboard stats + recent reports into the API response (US-25 AC3)."""
+    payload = {'stats': stats, 'recent_reports': recent_reports}
+    if not recent_reports:
+        payload['message'] = DASHBOARD_EMPTY_MESSAGE
+    return payload
+
+
+def build_removed_listings_payload(serialized_removed):
+    """Shape the removed-listings list into the API response (US-28 AC6)."""
+    payload = {'removed_listings': serialized_removed}
+    if not serialized_removed:
+        payload['message'] = NO_REMOVED_LISTINGS
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# US-45/US-48 admin screens — page guard decision + flash category
+# ---------------------------------------------------------------------------
+
+def resolve_admin_page_guard(is_logged_in, is_active_admin):
+    """Decide whether to block an admin page request (US-45/US-48 AC7).
+
+    Pure — takes two already-computed booleans.
+
+    Returns:
+        str or None: 'login', 'forbidden', or None to allow the request
+    """
+    if not is_logged_in:
+        return 'login'
+    if not is_active_admin:
+        return 'forbidden'
+    return None
+
+
+def flash_category(ok):
+    """Bootstrap flash category for a plain-form action's outcome."""
+    return 'success' if ok else 'error'

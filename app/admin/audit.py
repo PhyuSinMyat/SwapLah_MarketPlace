@@ -21,7 +21,7 @@ from flask import jsonify
 from app.db import get_db
 from . import admin_bp
 from .routes import admin_required
-from .utils import serialize_admin_action, NO_ADMIN_ACTIONS
+from .utils import serialize_admin_action, build_audit_log_payload
 
 # AC3: newest first. id DESC breaks ties because CURRENT_TIMESTAMP only has
 # 1-second resolution, so several actions in the same second would otherwise
@@ -50,7 +50,5 @@ def audit_log():
          non-admin, 401 when unauthenticated or suspended).
     """
     rows = get_db().execute(AUDIT_LOG_QUERY).fetchall()
-    payload = {'audit_log': [serialize_admin_action(r) for r in rows]}
-    if not rows:
-        payload['message'] = NO_ADMIN_ACTIONS
+    payload = build_audit_log_payload([serialize_admin_action(r) for r in rows])
     return jsonify(payload), 200

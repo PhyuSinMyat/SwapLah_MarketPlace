@@ -25,7 +25,6 @@ supplied by the caller from the server session, never from request data
 # pylint: disable=duplicate-code
 from .utils import (
     record_admin_action,
-    REPORT_STATUS_PENDING,
     REPORT_STATUS_RESOLVED,
     LISTING_STATUS_REMOVED,
     ACCOUNT_STATUS_ACTIVE,
@@ -38,6 +37,9 @@ from .utils import (
     TARGET_TYPE_LISTING,
     TARGET_TYPE_USER,
     TARGET_TYPE_REPORT,
+    check_report_actionable,
+    check_user_exists,
+    check_user_suspendable,
 )
 
 REPORT_ALREADY_RESOLVED = 'Report has already been resolved.'
@@ -59,9 +61,10 @@ def remove_reported_listing_action(db, admin_id, report_id):
     report = db.execute(
         'SELECT id, listing_id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
-    if report is None:
+    result = check_report_actionable(report)
+    if result == 'not_found':
         return False, REPORT_NOT_FOUND, 404
-    if report['status'] != REPORT_STATUS_PENDING:
+    if result == 'already_resolved':
         return False, REPORT_ALREADY_RESOLVED, 409
 
     db.execute(
@@ -90,9 +93,10 @@ def dismiss_report_action(db, admin_id, report_id):
     report = db.execute(
         'SELECT id, status FROM reports WHERE id = ?', (report_id,)
     ).fetchone()
-    if report is None:
+    result = check_report_actionable(report)
+    if result == 'not_found':
         return False, REPORT_NOT_FOUND, 404
-    if report['status'] != REPORT_STATUS_PENDING:
+    if result == 'already_resolved':
         return False, REPORT_ALREADY_RESOLVED, 409
 
     db.execute(
@@ -113,9 +117,9 @@ def suspend_user_action(db, admin_id, user_id):
     target = db.execute(
         'SELECT id, is_admin, display_name FROM users WHERE id = ?', (user_id,)
     ).fetchone()
-    if target is None:
+    if check_user_exists(target) == 'not_found':
         return False, USER_NOT_FOUND, 404
-    if target['is_admin']:
+    if check_user_suspendable(target) == 'admin_protected':
         return False, ADMIN_PROTECTED_MESSAGE, 403
 
     db.execute(
@@ -136,7 +140,7 @@ def reinstate_user_action(db, admin_id, user_id):
     target = db.execute(
         'SELECT id, display_name FROM users WHERE id = ?', (user_id,)
     ).fetchone()
-    if target is None:
+    if check_user_exists(target) == 'not_found':
         return False, USER_NOT_FOUND, 404
 
     db.execute(

@@ -164,6 +164,130 @@ def derive_transaction_fields(offer_type, price_offer, swap_listing_id):
     return "swap", None, swap_listing_id
 
 
+def evaluate_listing_availability(listing):
+    """Whether a listing exists and is active (US-02/US-03/US-12).
+
+    Pure — takes the already-fetched listing row (or None).
+
+    Returns:
+        str or None: 'not_found', or None if the listing is available
+    """
+    if not listing or listing["status"] != 'active':
+        return 'not_found'
+    return None
+
+
+def evaluate_listing_owner_access(listing, owner_id):
+    """Whether owner_id may view this listing's offers (US-12 AC3/AC7).
+
+    Pure — takes the already-fetched listing row (or None).
+
+    Returns:
+        str or None: 'not_found', 'forbidden', or None if allowed
+    """
+    if not listing or listing["status"] != 'active':
+        return 'not_found'
+    if listing["seller_id"] != owner_id:
+        return 'forbidden'
+    return None
+
+
+def evaluate_has_active_listings(buyer_listings):
+    """Whether a buyer has at least one active listing to propose as a swap
+    (US-03 AC — a swap requires an item to offer).
+
+    Pure — takes the buyer's already-fetched list of active listing ids.
+
+    Returns:
+        bool: True if the buyer has at least one active listing
+    """
+    return bool(buyer_listings)
+
+
+def evaluate_swap_listing_active(swap_listing):
+    """Whether the item being offered in a swap is still active (US-03).
+
+    Pure — takes the already-fetched swap-listing row (or None).
+
+    Returns:
+        bool: True if the swap listing exists and is active
+    """
+    return bool(swap_listing) and swap_listing["status"] == 'active'
+
+
+def build_price_offer_response(offer_id, price_offer):
+    """Shape the response for a newly-created price offer (US-02).
+
+    Pure function — plain values in, plain response dict out.
+    """
+    return {
+        "message": "Price offer submitted successfully",
+        "offer_id": offer_id,
+        "offer_type": "price",
+        "proposed_price": float(price_offer)
+    }
+
+
+def build_swap_offer_response(offer_id, swap_listing_id):
+    """Shape the response for a newly-created swap offer (US-03).
+
+    Pure function — plain values in, plain response dict out.
+    """
+    return {
+        "message": "Swap offer submitted successfully",
+        "offer_id": offer_id,
+        "offer_type": "swap",
+        "swap_listing_id": int(swap_listing_id)
+    }
+
+
+def resolve_page_auth_guard(is_logged_in):
+    """Whether a page request should redirect to /login (mirrors reviews_bp).
+
+    Pure — takes the already-computed "is a user session present?" boolean.
+
+    Returns:
+        bool: True if the request should be redirected to /login
+    """
+    return not is_logged_in
+
+
+def build_listing_offers_response(listing_id, listing_title, status_filter, offers):
+    """Shape a listing's offers list into the API response (US-12 AC1/AC4).
+
+    Pure function — same reasoning as build_my_offers_response(): a plain
+    list of dicts in, a plain envelope dict out, no Flask/DB dependency.
+
+    Args:
+        listing_id: the listing's id, echoed back in the response
+        listing_title: the listing's title, echoed back in the response
+        status_filter: the status filter applied, echoed back
+        offers: list of offer dicts, already fetched and sorted newest-first
+
+    Returns:
+        dict: {"listing_id", "listing_title", "status_filter",
+            "total_offers", "offers", "message"} — "message" (AC4's exact
+            empty-state copy) is only present when no offers match the
+            filter.
+    """
+    if not offers:
+        return {
+            "listing_id": listing_id,
+            "listing_title": listing_title,
+            "status_filter": status_filter,
+            "total_offers": 0,
+            "message": "No pending offers yet.",
+            "offers": []
+        }
+    return {
+        "listing_id": listing_id,
+        "listing_title": listing_title,
+        "status_filter": status_filter,
+        "total_offers": len(offers),
+        "offers": offers
+    }
+
+
 def build_my_offers_response(offers):
     """Shape a buyer's submitted-offers list into the API response (US-33).
 
@@ -257,3 +381,42 @@ def describe_transaction_type(transaction_type):
         str: "Price Offer" or "Swap Offer"
     """
     return "Price Offer" if transaction_type == "sale" else "Swap Offer"
+
+
+def tag_transaction_role(buyer_id, current_user_id):
+    """Tag the viewer's role in a transaction (US-23 AC3/AC4, US-42 AC2).
+
+    Pure function — this one-line decision was previously duplicated
+    inline in both get_transaction_detail() and get_transaction_history()
+    in routes.py; extracted here so it's unit-tested once instead of
+    duplicated and untested.
+
+    Args:
+        buyer_id: the transaction's buyer_id column
+        current_user_id: the id of the user viewing the transaction
+
+    Returns:
+        str: "buyer" or "seller"
+    """
+    return "buyer" if buyer_id == current_user_id else "seller"
+
+
+def build_transaction_detail_response(txn, current_user_id):
+    """Shape a single transaction row into the detail-view response (US-42).
+
+    Pure function — a plain transaction dict in (already fetched from the
+    DB via _fetch_transaction_by_id) plus the viewer's user id, and a
+    fully shaped response dict out: tags the caller's role and adds the
+    human-readable transaction_type_label.
+
+    Args:
+        txn: transaction dict with at least buyer_id/transaction_type
+        current_user_id: the id of the user viewing this transaction
+
+    Returns:
+        dict: txn with "role" and "transaction_type_label" added
+    """
+    shaped = dict(txn)
+    shaped["role"] = tag_transaction_role(shaped["buyer_id"], current_user_id)
+    shaped["transaction_type_label"] = describe_transaction_type(shaped["transaction_type"])
+    return shaped
