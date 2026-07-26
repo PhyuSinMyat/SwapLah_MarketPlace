@@ -4,6 +4,9 @@
 <style>
   .detail-img   { width: 100%; max-height: 420px; object-fit: contain; background: #f1f3f5; }
   .detail-price { font-size: 1.75rem; }
+  /* Reviews epic: stars in the seller-reviews section (amber on / warm off). */
+  .star-filled { color: #E8A93B; }
+  .star-empty  { color: #d9cfc2; }
 </style>
 {% endblock %}
 
@@ -82,6 +85,15 @@
   <div id="offers-empty" class="text-muted d-none">No pending offers yet.</div>
   <div id="offers-error" class="alert alert-danger d-none" role="alert"></div>
   <div id="offers-list" class="d-none"></div>
+</div>
+
+{# ── Reviews epic (US-09/US-49): the seller's reviews, under the product ── #}
+<div id="seller-reviews" class="mt-4 d-none">
+  <h2 class="h5">Seller Reviews</h2>
+  <p id="sr-summary" class="mb-2"></p>
+  <div id="sr-list"></div>
+  <p id="sr-empty" class="text-muted d-none">No reviews yet for this seller.</p>
+  <a id="sr-all" href="#" class="d-none">View all reviews &rarr;</a>
 </div>
 
 {# ── Report modal (US-15): Reason dropdown + Description ── #}
@@ -227,6 +239,7 @@
       const profileLink = document.getElementById('s-profile-link');
       profileLink.href = '/users/' + listing.seller_id + '/profile';
       profileLink.classList.remove('d-none');
+      loadSellerReviews(listing);
     }
     const emailEl = document.getElementById('s-email');
     if (seller.email) {
@@ -475,6 +488,53 @@
       btn.disabled = false;
     }
   });
+
+  // ── Reviews epic (US-09/US-49): seller's reviews under the product ──
+  function starRow(rating) {
+    let out = '';
+    for (let i = 1; i <= 5; i += 1) {
+      out += `<span class="${i <= rating ? 'star-filled' : 'star-empty'}">★</span>`;
+    }
+    return out;
+  }
+
+  async function loadSellerReviews(listing) {
+    const wrap = document.getElementById('seller-reviews');
+    try {
+      const resp = await fetch('/api/users/' + listing.seller_id + '/reviews');
+      if (!resp.ok) return;                 // section simply stays hidden
+      const data = await resp.json();
+
+      const allLink = document.getElementById('sr-all');
+      allLink.href = '/users/' + listing.seller_id + '/profile';
+      allLink.classList.remove('d-none');
+
+      const summary = document.getElementById('sr-summary');
+      if (!data.review_count) {
+        summary.textContent = 'Average: N/A · 0 reviews';
+        document.getElementById('sr-empty').classList.remove('d-none');
+      } else {
+        summary.innerHTML = `<strong>${Number(data.average_rating).toFixed(1)}</strong>`
+          + ` / 5.0 · ${data.review_count} review${data.review_count === 1 ? '' : 's'}`;
+        // Three most recent reviews; the profile page has the full list.
+        document.getElementById('sr-list').innerHTML = data.reviews.slice(0, 3).map((r) => `
+          <div class="card mb-2">
+            <div class="card-body py-2">
+              <div class="d-flex justify-content-between">
+                <strong>${escapeHtml(r.reviewer_name)}</strong>
+                <small class="text-muted">${escapeHtml(String(r.date || '').slice(0, 10))}</small>
+              </div>
+              <div>${starRow(Number(r.rating) || 0)}</div>
+              <p class="mb-0">${escapeHtml(r.comment)}</p>
+              ${r.response ? `<p class="mb-0 mt-1 small text-muted">Seller response: ${escapeHtml(r.response.text)}</p>` : ''}
+            </div>
+          </div>`).join('');
+      }
+      wrap.classList.remove('d-none');
+    } catch (e) {
+      // Network failure: leave the section hidden — the listing still works.
+    }
+  }
 
   async function loadListing() {
     let resp;

@@ -321,9 +321,11 @@ def test_review_screens_reachable_from_ui(auth_client, app):
     the listing detail page carries the seller-profile link shell."""
     _seed_pair(app)
 
-    # Nav bar (base.html): any logged-in page shows the Reviews item.
+    # Nav bar (base.html): any logged-in page shows the Reviews item and the
+    # viewer's own ratings page ("My Ratings" — reviews they have received).
     dashboard = auth_client.get('/dashboard').get_data(as_text=True)
     assert 'href="/reviews/pending"' in dashboard
+    assert 'href="/users/1/profile"' in dashboard      # auth_client is user 1
 
     # Transaction history: completed rows render a Leave Review link
     # (client-side template — the page ships the gated link markup).
@@ -338,3 +340,6 @@ def test_review_screens_reachable_from_ui(auth_client, app):
     detail = auth_client.get('/listings/1').get_data(as_text=True)
     assert 'id="s-profile-link"' in detail
     assert '/profile' in detail
+    # Seller reviews render under the product (shell + loader present).
+    assert 'id="seller-reviews"' in detail
+    assert 'Seller Reviews' in detail
