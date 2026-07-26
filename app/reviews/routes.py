@@ -202,6 +202,7 @@ def seller_profile(seller_id):
         review_count=total,
         rating_breakdown=breakdown,
         report_reasons=REVIEW_REPORT_REASONS,
+        protected=True,  # base.html: enable auth.js inactivity/bfcache guards
     )
 
 
@@ -309,6 +310,7 @@ def leave_review_page(transaction_id):
         transaction_id=transaction_id,
         reviewee=dict(reviewee) if reviewee else
         {'id': reviewee_id, 'display_name': 'this user'},
+        protected=True,  # base.html: enable auth.js inactivity/bfcache guards
     )
 
 
@@ -401,6 +403,7 @@ def pending_reviews_page():
     return render_template(
         'reviews/pending_reviews.html',
         pending=[dict(row) for row in pending],
+        protected=True,  # base.html: enable auth.js inactivity/bfcache guards
     )
 
 
