@@ -56,6 +56,8 @@
         <p class="mb-1"><strong>Name:</strong> <span id="s-name"></span></p>
         <p class="mb-1"><strong>Email:</strong> <a id="s-email" href="#"></a></p>
         <p class="mb-0"><strong>Contact:</strong> <span id="s-contact"></span></p>
+        {# Reviews epic (US-10/US-49): the seller's trust page. #}
+        <p class="mb-0 mt-2"><a id="s-profile-link" href="#" class="d-none">View seller ratings &amp; reviews &rarr;</a></p>
       </div>
     </div>
 
@@ -220,6 +222,12 @@
     const seller = listing.seller || {};
     document.getElementById('s-name').textContent = seller.display_name || '—';
     document.getElementById('s-contact').textContent = seller.contact_number || '—';
+    // Reviews epic: link the seller's name card to their ratings profile.
+    if (listing.seller_id) {
+      const profileLink = document.getElementById('s-profile-link');
+      profileLink.href = '/users/' + listing.seller_id + '/profile';
+      profileLink.classList.remove('d-none');
+    }
     const emailEl = document.getElementById('s-email');
     if (seller.email) {
       emailEl.textContent = seller.email;

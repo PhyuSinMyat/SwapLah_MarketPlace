@@ -74,6 +74,8 @@
       const roleBadge = isBuyer ? 'text-bg-info' : 'text-bg-primary';
       const counterparty = isBuyer ? txn.seller_name : txn.buyer_name;
       const date = txn.transaction_date ? txn.transaction_date.slice(0, 10) : '';
+      // Reviews epic: a finalised deal can be reviewed (US-29 form page).
+      const reviewable = ['completed', 'accepted'].includes(String(txn.status).toLowerCase());
       // US-43 AC2: status shown clearly (PENDING/COMPLETED/CANCELLED) — the
       // stored value stays lowercase (other epics assert its exact casing),
       // this is a display-only uppercase via CSS text-transform.
@@ -86,7 +88,9 @@
           <td>${escapeHtml(txn.transaction_type)}</td>
           <td><span class="badge text-bg-success text-uppercase">${escapeHtml(txn.status)}</span></td>
           <td>${escapeHtml(date)}</td>
-          <td><a href="/transactions/${txn.id}">Details</a></td>
+          <td class="text-nowrap"><a href="/transactions/${txn.id}">Details</a>${
+            reviewable ? ` · <a href="/transactions/${txn.id}/review">Leave Review</a>` : ''
+          }</td>
         </tr>`;
     }).join('');
     show('transactions-wrap');
