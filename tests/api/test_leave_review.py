@@ -309,3 +309,32 @@ def test_us29_page_non_participant_403(app, client):
     with client.session_transaction() as sess:
         sess['user_id'] = 3
     assert client.get('/transactions/1/review').status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Discoverability: the reviews screens are reachable through normal navigation
+# (nav item, transaction rows, listing detail) — not only by typed URLs.
+# ---------------------------------------------------------------------------
+
+def test_review_screens_reachable_from_ui(auth_client, app):
+    """Nav links /reviews/pending; transaction rows offer Leave Review;
+    the listing detail page carries the seller-profile link shell."""
+    _seed_pair(app)
+
+    # Nav bar (base.html): any logged-in page shows the Reviews item.
+    dashboard = auth_client.get('/dashboard').get_data(as_text=True)
+    assert 'href="/reviews/pending"' in dashboard
+
+    # Transaction history: completed rows render a Leave Review link
+    # (client-side template — the page ships the gated link markup).
+    transactions = auth_client.get('/transactions').get_data(as_text=True)
+    assert '/review">Leave Review' in transactions
+
+    # Listing detail: the seller card links to the ratings profile.
+    from tests.conftest import seed_listing
+    with app.app_context():
+        from app.db import get_db
+        seed_listing(get_db(), 1, seller_id=2, title='Linked Item')
+    detail = auth_client.get('/listings/1').get_data(as_text=True)
+    assert 'id="s-profile-link"' in detail
+    assert '/profile' in detail
