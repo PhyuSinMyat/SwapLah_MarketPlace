@@ -254,6 +254,51 @@ def _requested_pagination():
     return resolve_pagination(request.args.get('page'), request.args.get('limit'))
 
 
+def _validate_list_filters(category, condition, sort):
+    """Return an (error_response, 400) tuple if a filter is invalid, else None."""
+    if category:
+        err = validate_category(category)
+        if err:
+            return jsonify({'error': err}), 400
+
+    if condition:
+        err = validate_condition(condition)
+        if err:
+            return jsonify({'error': err}), 400
+
+    err = validate_sort(sort)
+    if err:
+        return jsonify({'error': err}), 400
+
+    return None
+
+
+def _paginated_listings(params, page, limit, db):
+    """Fetch one page of the filtered listing set, with total/pages metadata.
+
+    Counts the full filtered set (same query the caller already built), then
+    fetches just the requested window — the count and window can never drift
+    apart since both wrap the identical filter params.
+    """
+    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']  # nosemgrep
+    pages = max(1, ceil(total / limit))
+    page = min(page, pages)  # clamp out-of-range requests to the last page
+    offset = (page - 1) * limit
+
+    # Concatenation here only joins two static literals (LISTINGS_SELECT_QUERY
+    # + a literal LIMIT/OFFSET clause) — :limit/:offset are still bound params.
+    rows = db.execute(  # nosemgrep
+        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
+        {**params, 'limit': limit, 'offset': offset},
+    ).fetchall()
+    return {
+        'listings': [build_listing_payload(row) for row in rows],
+        'total': total,
+        'page': page,
+        'pages': pages,
+    }
+
+
 @listings_bp.route('/api/listings', methods=['GET'])
 def list_listings():
     """US-16/17 search+filter, US-27 sort, US-37 condition filter, US-47 paginate.
@@ -273,19 +318,9 @@ def list_listings():
     condition = (request.args.get('condition') or '').strip()
     sort = (request.args.get('sort') or '').strip()
 
-    if category:
-        err = validate_category(category)
-        if err:
-            return jsonify({'error': err}), 400
-
-    if condition:
-        err = validate_condition(condition)
-        if err:
-            return jsonify({'error': err}), 400
-
-    err = validate_sort(sort)
-    if err:
-        return jsonify({'error': err}), 400
+    error_response = _validate_list_filters(category, condition, sort)
+    if error_response:
+        return error_response
 
     query, params = _build_list_query(category, condition, search_term, sort)
     db = get_db()
@@ -298,25 +333,7 @@ def list_listings():
         rows = db.execute(query, params).fetchall()  # nosemgrep
         return jsonify([build_listing_payload(row) for row in rows]), 200
 
-    # Count the full filtered set, then fetch just the requested window. The
-    # count wraps the same filtered query so the two can never drift apart.
-    total = db.execute(LISTINGS_COUNT_QUERY, params).fetchone()['c']  # nosemgrep
-    pages = max(1, ceil(total / limit))
-    page = min(page, pages)  # clamp out-of-range requests to the last page
-    offset = (page - 1) * limit
-
-    # Concatenation here only joins two static literals (LISTINGS_SELECT_QUERY
-    # + a literal LIMIT/OFFSET clause) — :limit/:offset are still bound params.
-    rows = db.execute(  # nosemgrep
-        LISTINGS_SELECT_QUERY + ' LIMIT :limit OFFSET :offset',
-        {**params, 'limit': limit, 'offset': offset},
-    ).fetchall()
-    return jsonify({
-        'listings': [build_listing_payload(row) for row in rows],
-        'total': total,
-        'page': page,
-        'pages': pages,
-    }), 200
+    return jsonify(_paginated_listings(params, page, limit, db)), 200
 
 
 # ---------------------------------------------------------------------------
