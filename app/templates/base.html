@@ -10,12 +10,12 @@
   {% block head %}{% endblock %}
 </head>
 <body data-protected="{{ 'true' if protected|default(false) else 'false' }}">
-  <nav class="navbar navbar-expand-lg navbar-dark">
+  <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom">
     <div class="container">
-      <a class="navbar-brand" href="{{ '/dashboard' if session.user_id else '/login' }}">
+      <a class="navbar-brand fw-bold" href="{{ '/dashboard' if session.user_id else '/login' }}">
         SwapLah
       </a>
-      <div class="d-flex gap-2 flex-wrap">
+      <div class="d-flex gap-2">
         {% if session.user_id %}
           <a class="btn btn-outline-secondary btn-sm" href="/dashboard">Dashboard</a>
           <a class="btn btn-outline-secondary btn-sm" href="/listings">Marketplace</a>
