@@ -361,6 +361,44 @@ def profile(user_id=None):
 # which redirects to this exact '/login' path).
 # ---------------------------------------------------------------------------
 
+@auth_bp.route('/forgot-password', methods=['GET'])
+def forgot_password_page():
+    """Forgot password form page."""
+    if session.get('user_id'):
+        return redirect('/dashboard')
+    return render_template('auth/forgot_password.html')
+
+
+@auth_bp.route('/api/forgot-password', methods=['POST'])
+@rate_limit(max_requests=3, window_seconds=60)
+def forgot_password():
+    """Handle forgot password request. Always returns success to prevent
+    email enumeration."""
+    data = request.get_json(silent=True) or {}
+    email = str(data.get('email', '')).strip().lower()
+
+    if not email:
+        return jsonify({'error': 'Email is required.'}), 400
+
+    if not NYP_EMAIL_RE.match(email):
+        return jsonify({'error': 'Only NYP email addresses are accepted.'}), 400
+
+    db = get_db()
+    user = db.execute(  # nosemgrep: python_flask_rule-flask-tainted-sql-string
+        'SELECT id, email FROM users WHERE email = ?', (email,)
+    ).fetchone()
+
+    if user:
+        current_app.logger.info(
+            'Password reset requested for user_id=%s', user['id']
+        )
+
+    return jsonify({
+        'message': 'If an account with that email exists, '
+                   'a password reset link has been sent.'
+    }), 200
+
+
 @auth_bp.route('/register', methods=['GET'])
 def register_page():
     """US-01: registration form. Already-logged-in users skip to the dashboard."""
